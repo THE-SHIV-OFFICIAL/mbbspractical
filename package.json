@@ -1,0 +1,15 @@
+{
+  "name": "beta-medical",
+  "version": "1.0.0",
+  "description": "Beta Medical — 4K 3D/4D MBBS 1st-4th Year Anatomy, Lab & Clinical Atlas",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "express": "^4.19.2"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

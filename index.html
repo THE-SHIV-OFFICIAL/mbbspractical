@@ -1,0 +1,1177 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Beta Medical — 4K 3D/4D MBBS Anatomy, Lab & Clinical Atlas</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: { extend: { fontFamily: { sans: ['Inter', 'system-ui', 'sans-serif'] } } }
+    };
+  </script>
+  <style>
+    :root {
+      --aurora-speed: 6s;
+      --diagram-glow: rgba(56, 189, 248, 0.35);
+      --stage-brightness: 1.05;
+      --stage-contrast: 1.08;
+    }
+    * { box-sizing: border-box; }
+    body {
+      font-family: 'Inter', system-ui, sans-serif;
+      margin: 0;
+      overflow-x: hidden;
+      transition: background-color 0.35s ease, color 0.35s ease;
+    }
+    .gemini-aurora-bar {
+      height: 4px;
+      width: 100%;
+      background: linear-gradient(90deg, #4285f4, #9b72cb, #d96570, #00d4ff, #34a853, #4285f4);
+      background-size: 300% 100%;
+      animation: geminiShift var(--aurora-speed) linear infinite;
+    }
+    .gemini-aurora-bar.searching {
+      height: 5px;
+      animation-duration: 1.4s;
+      box-shadow: 0 0 18px rgba(66, 133, 244, 0.8), 0 0 28px rgba(155, 114, 203, 0.6);
+    }
+    .gemini-glow-ring { position: relative; }
+    .gemini-glow-ring::before {
+      content: '';
+      position: absolute;
+      inset: -2px;
+      border-radius: 1rem;
+      padding: 2px;
+      background: linear-gradient(120deg, #4285f4, #9b72cb, #d96570, #00d4ff, #4285f4);
+      background-size: 300% 300%;
+      animation: geminiShift 5s ease infinite;
+      -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+      -webkit-mask-composite: xor;
+      mask-composite: exclude;
+      opacity: 0.45;
+      pointer-events: none;
+      transition: opacity 0.3s ease;
+    }
+    .gemini-glow-ring.active-search::before { opacity: 1; animation-duration: 1.5s; }
+    @keyframes geminiShift {
+      0% { background-position: 0% 50%; }
+      50% { background-position: 100% 50%; }
+      100% { background-position: 0% 50%; }
+    }
+    #viewport-wrapper {
+      position: relative;
+      transition: background 0.45s ease, box-shadow 0.45s ease;
+      box-shadow: 0 0 60px -10px var(--diagram-glow), inset 0 0 48px -16px var(--diagram-glow);
+    }
+    #three-canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      filter: brightness(var(--stage-brightness)) contrast(var(--stage-contrast));
+      touch-action: none;
+      cursor: grab;
+    }
+    #three-canvas:active { cursor: grabbing; }
+    .shiv-watermark {
+      position: absolute;
+      right: 16px;
+      bottom: 14px;
+      pointer-events: none;
+      user-select: none;
+      z-index: 20;
+      font-weight: 800;
+      letter-spacing: 0.22em;
+      font-size: 0.78rem;
+      color: rgba(255, 255, 255, 0.56);
+      text-shadow: 0 1px 10px rgba(0, 0, 0, 0.55);
+      backdrop-filter: blur(3px);
+      padding: 4px 12px;
+      border-radius: 999px;
+      border: 1px solid rgba(255, 255, 255, 0.20);
+      background: rgba(15, 23, 42, 0.24);
+    }
+    html:not(.dark) .shiv-watermark {
+      color: rgba(255, 255, 255, 0.88);
+      background: rgba(15, 23, 42, 0.40);
+      border-color: rgba(255, 255, 255, 0.40);
+    }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.35); border-radius: 999px; }
+    input[type="range"] { accent-color: #38bdf8; cursor: pointer; }
+  </style>
+</head>
+<body class="bg-slate-950 text-slate-100 dark:bg-slate-950 dark:text-slate-100 min-h-screen flex flex-col">
+
+  <div id="gemini-top-bar" class="gemini-aurora-bar sticky top-0 z-50"></div>
+
+  <header class="sticky top-1 z-40 border-b border-slate-200/80 dark:border-slate-800/80 bg-white/85 dark:bg-slate-950/85 backdrop-blur-xl">
+    <div class="max-w-7xl mx-auto px-3 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-sky-500 via-indigo-500 to-cyan-400 flex items-center justify-center shadow-lg shadow-sky-500/25 text-white font-extrabold text-lg">
+          βM
+        </div>
+        <div>
+          <div class="flex items-center gap-2">
+            <h1 class="text-lg sm:text-xl font-extrabold tracking-tight bg-gradient-to-r from-sky-400 via-indigo-400 to-cyan-300 bg-clip-text text-transparent">
+              Beta Medical
+            </h1>
+            <span class="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-400 border border-sky-500/30">
+              44 Models • 4K 4D
+            </span>
+          </div>
+          <p class="text-xs text-slate-500 dark:text-slate-400 hidden sm:block">
+            MBBS 1st–4th Year • All Subjects 3D/4D Shining Atlas, Lab Practicals &amp; Viva
+          </p>
+        </div>
+      </div>
+
+      <div id="search-ring" class="gemini-glow-ring flex-1 max-w-md min-w-[210px]">
+        <div class="relative flex items-center bg-slate-100 dark:bg-slate-900 rounded-2xl px-3.5 py-2 border border-slate-200 dark:border-slate-800">
+          <svg class="w-4 h-4 text-sky-400 mr-2.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-4.35-4.35m0 0A7.5 7.5 0 104.5 4.5a7.5 7.5 0 0012.15 12.15z"/>
+          </svg>
+          <input id="search-input" type="text" placeholder="Search 44 models: Skull, Heart, HIV, Krebs, Retina, Hernia..."
+            class="w-full bg-transparent text-sm text-slate-900 dark:text-slate-100 placeholder-slate-400 focus:outline-none" />
+          <button id="clear-search-btn" class="hidden text-xs text-slate-400 hover:text-sky-400 ml-2 font-semibold">Clear</button>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-2">
+        <button id="profile-btn" title="Student Profile"
+          class="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-900 hover:border-sky-500/50 transition">
+          <span>👤</span>
+          <span id="header-profile-name" class="hidden sm:inline">Profile</span>
+        </button>
+        <button id="theme-toggle-btn" title="Switch Dark / Light Theme"
+          class="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-900 hover:border-sky-500/50 transition">
+          <span id="theme-icon">🌙</span>
+          <span id="theme-label" class="hidden sm:inline">Dark Mode</span>
+        </button>
+        <button id="apk-info-btn"
+          class="px-3 py-2 rounded-xl text-xs font-semibold bg-gradient-to-r from-sky-500 to-indigo-600 text-white shadow-md shadow-sky-500/20 hover:opacity-95 transition">
+          APK &amp; Deploy
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-7xl w-full mx-auto px-3 sm:px-6 py-4 space-y-5 flex-1">
+    <!-- Personalized Time-Based Greeting Banner -->
+    <section id="greeting-banner" class="rounded-2xl border border-sky-500/30 bg-gradient-to-r from-sky-500/10 via-indigo-500/10 to-cyan-500/10 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <div class="w-9 h-9 rounded-xl bg-sky-500/20 border border-sky-400/30 flex items-center justify-center text-lg" id="greeting-emoji">👋</div>
+        <div>
+          <h2 id="greeting-text" class="text-sm sm:text-base font-extrabold text-slate-900 dark:text-white">
+            Good Afternoon!
+          </h2>
+          <p id="greeting-sub" class="text-xs text-slate-500 dark:text-slate-400">
+            Studying MBBS • Ready for 4K 3D/4D Anatomy &amp; Lab Revision
+          </p>
+        </div>
+      </div>
+      <button id="edit-profile-banner-btn" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-sky-500/20 text-sky-400 border border-sky-500/30 hover:bg-sky-500/30 transition">
+        ✏️ Edit Profile
+      </button>
+    </section>
+
+    <section class="space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div id="year-tabs" class="flex flex-wrap gap-1.5"></div>
+        <div class="text-xs text-slate-500 dark:text-slate-400 font-medium">
+          Showing <span id="diagram-count" class="font-bold text-sky-400">0</span> interactive 3D/4D modules
+        </div>
+      </div>
+      <div id="subject-pills" class="flex flex-wrap gap-1.5"></div>
+    </section>
+
+    <section class="space-y-2">
+      <div class="flex items-center justify-between">
+        <h2 class="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+          4K Visual Previews — Quick Launch
+        </h2>
+        <span class="text-[11px] text-sky-400 font-medium">Click any preview to load interactive 3D/4D model</span>
+      </div>
+      <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5" id="preview-gallery">
+        <button data-launch="skull" class="group relative rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-900 text-left hover:border-sky-400 transition">
+      <img src="/previews/01_skull_3d.jpg" alt="Human Skull & Sutures" class="w-full h-24 object-cover group-hover:scale-105 transition duration-500" />
+      <div class="absolute inset-0 bg-gradient-to-t from-slate-950/90 via-slate-950/20 to-transparent"></div>
+      <span class="absolute bottom-1.5 right-2 text-[8px] font-bold tracking-widest text-white/60 pointer-events-none">MBBS WITH SHIV</span>
+      <div class="absolute bottom-1.5 left-2 right-2">
+        <div class="text-[11px] font-bold text-white leading-tight">Human Skull & Sutures</div>
+        <div class="text-[9px] text-sky-300">1st Year • Anatomy</div>
+      </div>
+    </button>
+<button data-launch="heart" class="group relative rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-900 text-left hover:border-rose-400 transition">
+      <img src="/previews/02_heart_4d_bloodflow.jpg" alt="4D Heart & Blood Flow" class="w-full h-24 object-cover group-hover:scale-105 transition duration-500" />
+      <div class="absolute inset-0 bg-gradient-to-t from-slate-950/90 via-slate-950/20 to-transparent"></div>
+      <span class="absolute bottom-1.5 right-2 text-[8px] font-bold tracking-widest text-white/60 pointer-events-none">MBBS WITH SHIV</span>
+      <div class="absolute bottom-1.5 left-2 right-2">
+        <div class="text-[11px] font-bold text-white leading-tight">4D Heart & Blood Flow</div>
+        <div class="text-[9px] text-rose-300">1st Year • Anatomy</div>
+      </div>
+    </button>
+<button data-launch="brain" class="group relative rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-900 text-left hover:border-violet-400 transition">
+      <img src="/previews/03_brain_neural_3d.jpg" alt="Brain & Neural Pathways" class="w-full h-24 object-cover group-hover:scale-105 transition duration-500" />
+      <div class="absolute inset-0 bg-gradient-to-t from-slate-950/90 via-slate-950/20 to-transparent"></div>
+      <span class="absolute bottom-1.5 right-2 text-[8px] font-bold tracking-widest text-white/60 pointer-events-none">MBBS WITH SHIV</span>
+      <div class="absolute bottom-1.5 left-2 right-2">
+        <div class="text-[11px] font-bold text-white leading-tight">Brain & Neural Pathways</div>
+        <div class="text-[9px] text-violet-300">1st Year • Neuro</div>
+      </div>
+    </button>
+<button data-launch="bacteria" class="group relative rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-900 text-left hover:border-emerald-400 transition">
+      <img src="/previews/04_microbiology_cell_3d.jpg" alt="Microbiology & Cell Lab" class="w-full h-24 object-cover group-hover:scale-105 transition duration-500" />
+      <div class="absolute inset-0 bg-gradient-to-t from-slate-950/90 via-slate-950/20 to-transparent"></div>
+      <span class="absolute bottom-1.5 right-2 text-[8px] font-bold tracking-widest text-white/60 pointer-events-none">MBBS WITH SHIV</span>
+      <div class="absolute bottom-1.5 left-2 right-2">
+        <div class="text-[11px] font-bold text-white leading-tight">Microbiology & Cell Lab</div>
+        <div class="text-[9px] text-emerald-300">2nd Year • Micro</div>
+      </div>
+    </button>
+<button data-launch="nephron" class="group relative rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-900 text-left hover:border-emerald-400 transition">
+      <img src="/previews/05_renal_nephron_3d.jpg" alt="Renal Nephron 4D" class="w-full h-24 object-cover group-hover:scale-105 transition duration-500" />
+      <div class="absolute inset-0 bg-gradient-to-t from-slate-950/90 via-slate-950/20 to-transparent"></div>
+      <span class="absolute bottom-1.5 right-2 text-[8px] font-bold tracking-widest text-white/60 pointer-events-none">MBBS WITH SHIV</span>
+      <div class="absolute bottom-1.5 left-2 right-2">
+        <div class="text-[11px] font-bold text-white leading-tight">Renal Nephron 4D</div>
+        <div class="text-[9px] text-emerald-300">1st Year • Physio</div>
+      </div>
+    </button>
+<button data-launch="eye" class="group relative rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-900 text-left hover:border-sky-400 transition">
+      <img src="/previews/06_human_eye_3d.jpg" alt="Human Eye & Aqueous" class="w-full h-24 object-cover group-hover:scale-105 transition duration-500" />
+      <div class="absolute inset-0 bg-gradient-to-t from-slate-950/90 via-slate-950/20 to-transparent"></div>
+      <span class="absolute bottom-1.5 right-2 text-[8px] font-bold tracking-widest text-white/60 pointer-events-none">MBBS WITH SHIV</span>
+      <div class="absolute bottom-1.5 left-2 right-2">
+        <div class="text-[11px] font-bold text-white leading-tight">Human Eye & Aqueous</div>
+        <div class="text-[9px] text-sky-300">3rd Year • Ophthal</div>
+      </div>
+    </button>
+      </div>
+    </section>
+
+    <section class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+      <aside class="lg:col-span-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/70 p-3 space-y-2.5 max-h-[650px] overflow-y-auto">
+        <div class="flex items-center justify-between px-1">
+          <h3 class="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+            Subject Modules &amp; Practicals
+          </h3>
+          <span class="text-[10px] px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-300">
+            Click to Load
+          </span>
+        </div>
+        <div id="diagram-list" class="space-y-2"></div>
+      </aside>
+
+      <div class="lg:col-span-8 space-y-4">
+        <div id="viewport-wrapper" class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-900 overflow-hidden">
+          <div class="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 border-b border-white/10 bg-slate-950/60 backdrop-blur-md">
+            <div>
+              <div class="flex items-center gap-2">
+                <span id="active-badge" class="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-sky-500/20 text-sky-300 border border-sky-500/30">
+                  1st Year • Anatomy
+                </span>
+                <span id="live-4d-pill" class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 flex items-center gap-1">
+                  <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping"></span> 4D Live Flow
+                </span>
+              </div>
+              <h2 id="active-title" class="text-base sm:text-lg font-bold text-white mt-0.5">
+                Human Skull — Cranial &amp; Facial Osteology
+              </h2>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-1.5">
+              <button id="toggle-4d-btn" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 hover:bg-emerald-500/30 transition">
+                ⏸ Pause 4D
+              </button>
+              <button id="toggle-xray-btn" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 text-slate-200 border border-slate-700 hover:border-sky-400 transition">
+                🩻 X-Ray
+              </button>
+              <button id="toggle-explode-btn" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 text-slate-200 border border-slate-700 hover:border-sky-400 transition">
+                💥 Explode
+              </button>
+              <button id="toggle-autorotate-btn" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-sky-500/20 text-sky-300 border border-sky-500/40 hover:bg-sky-500/30 transition">
+                🔄 Auto-Spin
+              </button>
+              <button id="reset-cam-btn" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-800 text-slate-200 border border-slate-700 hover:border-sky-400 transition">
+                ⟲ Reset
+              </button>
+            </div>
+          </div>
+
+          <div class="relative h-[380px] sm:h-[460px] w-full">
+            <canvas id="three-canvas"></canvas>
+
+            <div id="hover-tooltip" class="hidden absolute top-3 left-3 z-20 max-w-xs px-3 py-2 rounded-xl bg-slate-950/80 backdrop-blur-md border border-sky-400/40 text-white shadow-xl pointer-events-none">
+              <div id="tooltip-name" class="text-xs font-bold text-sky-300"></div>
+              <div id="tooltip-sub" class="text-[11px] text-slate-300 mt-0.5"></div>
+            </div>
+
+            <div class="absolute bottom-3 left-3 z-20 flex items-end gap-2">
+              <div class="grid grid-cols-3 gap-1 p-1.5 rounded-xl bg-slate-950/75 backdrop-blur-md border border-white/10">
+                <div></div>
+                <button data-cam="rotUp" title="Rotate Up" class="w-7 h-7 rounded-lg bg-slate-800/90 hover:bg-sky-500/40 text-white text-xs font-bold">▲</button>
+                <div></div>
+                <button data-cam="rotLeft" title="Rotate Left" class="w-7 h-7 rounded-lg bg-slate-800/90 hover:bg-sky-500/40 text-white text-xs font-bold">◀</button>
+                <button data-cam="panToggle" id="pan-mode-btn" title="Toggle Pan / Rotate Mode" class="w-7 h-7 rounded-lg bg-sky-600/80 hover:bg-sky-500 text-white text-[10px] font-bold">ROT</button>
+                <button data-cam="rotRight" title="Rotate Right" class="w-7 h-7 rounded-lg bg-slate-800/90 hover:bg-sky-500/40 text-white text-xs font-bold">▶</button>
+                <div></div>
+                <button data-cam="rotDown" title="Rotate Down" class="w-7 h-7 rounded-lg bg-slate-800/90 hover:bg-sky-500/40 text-white text-xs font-bold">▼</button>
+                <div></div>
+              </div>
+              <div class="flex flex-col gap-1 p-1.5 rounded-xl bg-slate-950/75 backdrop-blur-md border border-white/10">
+                <button data-cam="zoomIn" title="Zoom In" class="w-7 h-7 rounded-lg bg-slate-800/90 hover:bg-sky-500/40 text-white text-sm font-bold">+</button>
+                <button data-cam="zoomOut" title="Zoom Out" class="w-7 h-7 rounded-lg bg-slate-800/90 hover:bg-sky-500/40 text-white text-sm font-bold">−</button>
+              </div>
+            </div>
+
+            <div class="shiv-watermark">MBBS WITH SHIV</div>
+          </div>
+
+          <div class="px-4 py-3 border-t border-white/10 bg-slate-950/75 grid grid-cols-2 sm:grid-cols-5 gap-3 text-[11px] text-slate-300">
+            <label class="flex flex-col gap-1">
+              <span class="flex justify-between"><span>Shine Outline</span><span id="val-outline" class="text-sky-400 font-bold">80%</span></span>
+              <input id="ctrl-outline" type="range" min="0" max="100" value="80" />
+            </label>
+            <label class="flex flex-col gap-1">
+              <span class="flex justify-between"><span>Brightness</span><span id="val-bright" class="text-sky-400 font-bold">105%</span></span>
+              <input id="ctrl-bright" type="range" min="60" max="160" value="105" />
+            </label>
+            <label class="flex flex-col gap-1">
+              <span class="flex justify-between"><span>Contrast</span><span id="val-contrast" class="text-sky-400 font-bold">108%</span></span>
+              <input id="ctrl-contrast" type="range" min="70" max="160" value="108" />
+            </label>
+            <label class="flex flex-col gap-1">
+              <span class="flex justify-between"><span>Transparency</span><span id="val-opacity" class="text-sky-400 font-bold">85%</span></span>
+              <input id="ctrl-opacity" type="range" min="20" max="100" value="85" />
+            </label>
+            <label class="flex flex-col gap-1 col-span-2 sm:col-span-1">
+              <span class="flex justify-between"><span>4D Speed</span><span id="val-speed" class="text-emerald-400 font-bold">1.0x</span></span>
+              <input id="ctrl-speed" type="range" min="2" max="25" value="10" />
+            </label>
+          </div>
+        </div>
+
+        <div class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/80 p-4 space-y-4">
+          <div class="flex flex-wrap items-start justify-between gap-2 border-b border-slate-200 dark:border-slate-800 pb-3">
+            <div>
+              <div class="text-[11px] font-bold uppercase tracking-wider text-sky-400">
+                Selected Structure Identification &amp; Definition
+              </div>
+              <h3 id="insp-title" class="text-lg font-extrabold text-slate-900 dark:text-white mt-0.5">
+                Click any 3D part above or select a structure below
+              </h3>
+            </div>
+            <span id="insp-tag" class="text-xs font-semibold px-2.5 py-1 rounded-lg bg-sky-500/15 text-sky-400 border border-sky-500/30">
+              Osteology • 1st Year
+            </span>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-sm">
+            <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 space-y-1.5">
+              <div class="text-xs font-bold uppercase text-slate-500 dark:text-slate-400">Anatomical Definition</div>
+              <p id="insp-def" class="text-slate-700 dark:text-slate-200 leading-relaxed text-xs sm:text-sm"></p>
+            </div>
+            <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 space-y-1.5">
+              <div class="text-xs font-bold uppercase text-emerald-500">Clinical &amp; MBBS Viva Points</div>
+              <p id="insp-viva" class="text-slate-700 dark:text-slate-200 leading-relaxed text-xs sm:text-sm"></p>
+            </div>
+          </div>
+
+          <div class="space-y-2">
+            <div class="flex items-center justify-between">
+              <h4 class="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                All Identifiable Parts (Click to Highlight in 3D &amp; Expand Minute Sub-Parts)
+              </h4>
+              <span class="text-[11px] text-slate-400" id="parts-count-label"></span>
+            </div>
+            <div id="parts-grid" class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2"></div>
+          </div>
+
+          <div id="subparts-panel" class="rounded-xl border border-indigo-500/30 bg-indigo-500/5 dark:bg-indigo-950/30 p-3.5 space-y-2.5">
+            <div class="flex items-center justify-between">
+              <div class="text-xs font-bold uppercase tracking-wider text-indigo-400">
+                🔬 Minute Sub-Parts &amp; Micro-Structures inside: <span id="subparts-parent-name" class="text-slate-900 dark:text-white"></span>
+              </div>
+              <span class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300">
+                Micro-Anatomy
+              </span>
+            </div>
+            <div id="subparts-list" class="grid grid-cols-1 sm:grid-cols-2 gap-2"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Student Profile Modal -->
+  <div id="profile-modal" class="hidden fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="max-w-md w-full rounded-2xl border border-slate-700 bg-slate-900 text-slate-100 p-5 space-y-4 shadow-2xl">
+      <div class="flex items-center justify-between">
+        <h3 class="text-base font-bold text-sky-400">👤 Student Medical Profile</h3>
+        <button id="close-profile-modal" class="text-slate-400 hover:text-white text-lg font-bold">✕</button>
+      </div>
+      <div class="space-y-3 text-xs">
+        <label class="block space-y-1">
+          <span class="font-semibold text-slate-300">Your Name</span>
+          <input id="prof-name" type="text" placeholder="Enter your name (e.g. Shiv)"
+            class="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-slate-100 focus:outline-none focus:border-sky-400" />
+        </label>
+        <label class="block space-y-1">
+          <span class="font-semibold text-slate-300">Studying In (Medical Stream)</span>
+          <select id="prof-course" class="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-slate-100 focus:outline-none focus:border-sky-400">
+            <option value="MBBS">MBBS</option>
+            <option value="BDS">BDS (Dental)</option>
+            <option value="BAMS">BAMS (Ayurveda)</option>
+            <option value="BHMS">BHMS (Homeopathy)</option>
+            <option value="BPT">BPT (Physiotherapy)</option>
+            <option value="B.Sc Nursing">B.Sc Nursing</option>
+            <option value="MD / MS">MD / MS</option>
+            <option value="NEET PG / NEXT">NEET PG / NEXT Prep</option>
+          </select>
+        </label>
+        <label class="block space-y-1">
+          <span class="font-semibold text-slate-300">Current Year</span>
+          <select id="prof-year" class="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-slate-100 focus:outline-none focus:border-sky-400">
+            <option value="1st Year">1st Year</option>
+            <option value="2nd Year">2nd Year</option>
+            <option value="3rd Year">3rd Year</option>
+            <option value="4th Year">4th Year</option>
+            <option value="Intern">Internship</option>
+          </select>
+        </label>
+      </div>
+      <div class="flex items-center justify-end gap-2 pt-1">
+        <button id="cancel-profile-btn" class="px-3.5 py-2 rounded-xl bg-slate-800 text-slate-300 text-xs font-semibold hover:bg-slate-700">Skip</button>
+        <button id="save-profile-btn" class="px-4 py-2 rounded-xl bg-gradient-to-r from-sky-500 to-indigo-600 text-white text-xs font-bold hover:opacity-95">Save &amp; Start</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="apk-modal" class="hidden fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="max-w-lg w-full rounded-2xl border border-slate-700 bg-slate-900 text-slate-100 p-5 space-y-3 shadow-2xl">
+      <div class="flex items-center justify-between">
+        <h3 class="text-base font-bold text-sky-400">Beta Medical — Railway Hosting &amp; Android APK</h3>
+        <button id="close-apk-modal" class="text-slate-400 hover:text-white text-lg font-bold">✕</button>
+      </div>
+      <p class="text-xs text-slate-300 leading-relaxed">
+        The downloadable <strong>beta_medical_railway.zip</strong> package includes everything needed to host Beta Medical on <strong>Railway</strong> and compile the <strong>Android WebView APK</strong>:
+      </p>
+      <ul class="text-xs text-slate-300 space-y-1.5 list-disc pl-4">
+        <li><code>server.js</code> + <code>package.json</code> + <code>railway.json</code> (auto-binds to Railway <code>PORT</code>)</li>
+        <li><code>index.html</code> (all 44 3D/4D MBBS models with 6 embedded 4K previews)</li>
+        <li><code>previews/</code> (6 high-resolution 4K medical preview PNGs)</li>
+        <li><code>android_webview/</code> (<code>MainActivity.java</code>, <code>AndroidManifest.xml</code>, WebGL-enabled WebView)</li>
+      </ul>
+      <div class="text-right pt-2">
+        <button id="close-apk-modal-2" class="px-4 py-2 rounded-xl bg-sky-500 text-white text-xs font-bold hover:bg-sky-400">Got it</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const DIAGRAMS = [{"id": "skull", "year": "1st Year", "subject": "Anatomy", "shape": "skull", "title": "Human Skull \u2014 Cranial & Facial Osteology", "shortDesc": "3D cranium, sutures, foramina, orbits & mandible with minute bone landmarks.", "glowDark": "rgba(56, 189, 248, 0.40)", "glowLight": "rgba(14, 165, 233, 0.25)", "bgDark": 330518, "bgLight": 14870768, "flowLabel": "3D Osteology", "parts": [{"name": "Frontal Bone", "color": 3718648, "def": "Unpaired pneumatic bone forming forehead, superior orbital rims, and anterior cranial fossa.", "viva": "Metopic suture closes by 6 yrs; houses paired frontal air sinuses.", "subparts": [{"title": "Glabella", "detail": "Smooth midline elevation between superciliary arches."}, {"title": "Supraorbital Notch", "detail": "Transmits supraorbital nerve (V1) and vessels."}, {"title": "Frontal Sinus", "detail": "Drains into middle nasal meatus via frontonasal duct."}]}, {"name": "Parietal Bones (L & R)", "color": 6333946, "def": "Paired quadrilateral bones forming calvarial roof and sides.", "viva": "Meet at sagittal suture; join frontal at coronal suture (Bregma).", "subparts": [{"title": "Parietal Eminence", "detail": "Center of intramembranous ossification."}, {"title": "Middle Meningeal Groove", "detail": "Inner surface groove; rupture causes extradural hematoma."}]}, {"name": "Temporal Bone", "color": 8490232, "def": "Houses middle/inner ear, mastoid air cells, and TMJ mandibular fossa.", "viva": "Pterion lies just anterior; petrous part houses cochlea.", "subparts": [{"title": "Mastoid Process", "detail": "Attachment for sternocleidomastoid muscle."}, {"title": "Styloid Process", "detail": "Attachment for 3 muscles & 2 ligaments."}, {"title": "External Acoustic Meatus", "detail": "Canal to tympanic membrane."}]}, {"name": "Occipital Bone", "color": 10980346, "def": "Forms posterior/inferior cranium cradling cerebellum and occipital lobes.", "viva": "Foramen magnum transmits medulla, vertebral arteries, CN XI.", "subparts": [{"title": "Foramen Magnum", "detail": "Largest cranial opening."}, {"title": "Occipital Condyles", "detail": "Articulate with C1 Atlas (Yes joint)."}]}, {"name": "Sphenoid Bone", "color": 3003583, "def": "Butterfly-shaped keystone bone of cranial base.", "viva": "Sella turcica houses the pituitary gland.", "subparts": [{"title": "Sella Turcica", "detail": "Hypophyseal fossa for pituitary."}, {"title": "Foramen Ovale", "detail": "Transmits V3 mandibular nerve (MALE)."}]}, {"name": "Maxilla & Zygomatic", "color": 16498468, "def": "Upper jaw and cheekbone forming orbital floor and hard palate.", "viva": "Maxillary sinus is largest paranasal sinus; drains high into hiatus semilunaris.", "subparts": [{"title": "Infraorbital Foramen", "detail": "Transmits infraorbital nerve (V2)."}, {"title": "Zygomatic Arch", "detail": "Origin for masseter muscle."}]}, {"name": "Mandible", "color": 16281969, "def": "Largest, strongest, only movable bone of the skull.", "viva": "Inferior alveolar nerve block given at mandibular foramen near lingula.", "subparts": [{"title": "Condylar Process", "detail": "Forms TMJ with temporal bone."}, {"title": "Mental Foramen", "detail": "Exit for mental nerve (V3) below 2nd premolar."}]}]}, {"id": "heart", "year": "1st Year", "subject": "Anatomy", "shape": "heart", "title": "4D Human Heart & Blood Flow", "shortDesc": "Live beating 4-chamber heart with animated oxygenated/deoxygenated RBC streams.", "glowDark": "rgba(244, 63, 94, 0.42)", "glowLight": "rgba(225, 29, 72, 0.25)", "bgDark": 722450, "bgLight": 15857145, "flowLabel": "4D Cardiac Cycle", "parts": [{"name": "Right Atrium & Vena Cava", "color": 3900150, "def": "Receives venous blood from SVC, IVC, and coronary sinus.", "viva": "SA Node lies at upper crista terminalis near SVC opening.", "subparts": [{"title": "SA Node", "detail": "Pacemaker firing 60\u2013100 bpm."}, {"title": "Fossa Ovalis", "detail": "Remnant of fetal foramen ovale."}]}, {"name": "Right Ventricle", "color": 2450411, "def": "Pumps venous blood through pulmonary valve to lungs.", "viva": "Moderator band carries right bundle branch.", "subparts": [{"title": "Tricuspid Valve", "detail": "3 cusps anchored by chordae tendineae."}, {"title": "Infundibulum", "detail": "Smooth outflow tract to pulmonary trunk."}]}, {"name": "Left Atrium & Pulmonary Veins", "color": 16007006, "def": "Receives oxygenated blood from 4 pulmonary veins.", "viva": "Forms posterior base of heart anterior to esophagus.", "subparts": [{"title": "4 Pulmonary Ostia", "detail": "Valveless openings delivering O\u2082-rich blood."}]}, {"name": "Left Ventricle & Aorta", "color": 14753096, "def": "Thick-walled (3\u00d7 RV) chamber pumping into systemic aorta.", "viva": "Apex beat in left 5th ICS, 9 cm from midline.", "subparts": [{"title": "Aortic Valve", "detail": "Coronary arteries arise from aortic sinuses."}, {"title": "Papillary Muscles", "detail": "Prevent mitral valve prolapse."}]}]}, {"id": "brain", "year": "1st Year", "subject": "Anatomy", "shape": "brain", "title": "Brain & 4D Neural Pathways", "shortDesc": "Cerebral lobes, cerebellum, brainstem & live firing action potentials.", "glowDark": "rgba(139, 92, 246, 0.40)", "glowLight": "rgba(124, 58, 237, 0.24)", "bgDark": 591639, "bgLight": 15591934, "flowLabel": "4D Synaptic Firing", "parts": [{"name": "Frontal Lobe", "color": 3718648, "def": "Executive function, voluntary motor cortex (Area 4), and Broca\u2019s speech.", "viva": "Broca\u2019s area (44, 45) lesion causes expressive aphasia.", "subparts": [{"title": "Precentral Gyrus", "detail": "Primary motor homunculus."}, {"title": "Broca\u2019s Area", "detail": "Motor speech in inferior frontal gyrus."}]}, {"name": "Parietal & Occipital Lobes", "color": 11032055, "def": "Somatosensory cortex (3,1,2) and primary visual cortex (Area 17).", "viva": "Calcarine sulcus receives optic radiation.", "subparts": [{"title": "Postcentral Gyrus", "detail": "Primary somatosensory area."}, {"title": "Calcarine Sulcus", "detail": "Macular vision represented posteriorly."}]}, {"name": "Temporal Lobe", "color": 3003583, "def": "Auditory cortex, hippocampus memory, and Wernicke\u2019s comprehension.", "viva": "Wernicke\u2019s area (22) lesion causes receptive aphasia.", "subparts": [{"title": "Heschl\u2019s Gyrus", "detail": "Primary auditory cortex (41, 42)."}]}, {"name": "Cerebellum & Brainstem", "color": 16020150, "def": "Coordinates balance, posture, and vital cardiorespiratory nuclei.", "viva": "Cerebellar lesion causes ipsilateral ataxia & intention tremor.", "subparts": [{"title": "Arbor Vitae", "detail": "Tree-like cerebellar white matter."}, {"title": "Medulla Oblongata", "detail": "Houses respiratory & vasomotor centers."}]}]}, {"id": "spine", "year": "1st Year", "subject": "Anatomy", "shape": "spine", "title": "Vertebral Column & Spinal Cord 4D", "shortDesc": "Cervical-thoracic-lumbar vertebrae, IV discs & descending corticospinal tracts.", "glowDark": "rgba(56, 189, 248, 0.36)", "glowLight": "rgba(2, 132, 199, 0.22)", "bgDark": 396568, "bgLight": 15792639, "flowLabel": "4D CSF & Tracts", "parts": [{"name": "Vertebral Body & IV Disc", "color": 3718648, "def": "Weight-bearing anterior column separated by fibrocartilaginous intervertebral discs.", "viva": "Nucleus pulposus herniation most common posterolaterally at L4\u2013L5 / L5\u2013S1.", "subparts": [{"title": "Annulus Fibrosus", "detail": "Concentric fibrocartilage lamellae."}, {"title": "Nucleus Pulposus", "detail": "Remnant of embryonic notochord."}]}, {"name": "Spinal Cord & Cauda Equina", "color": 16498468, "def": "CNS continuation from foramen magnum terminating at L1\u2013L2 (Conus medullaris).", "viva": "Lumbar puncture performed safely at L3\u2013L4 or L4\u2013L5.", "subparts": [{"title": "Conus Medullaris", "detail": "Tapered lower end at L1."}, {"title": "Filum Terminale", "detail": "Pial strand anchoring cord to coccyx."}]}]}, {"id": "thorax", "year": "1st Year", "subject": "Anatomy", "shape": "thorax", "title": "Thoracic Cage & Tracheobronchial Tree", "shortDesc": "Ribs, sternum, carina, bronchial segments & 4D respiratory expansion.", "glowDark": "rgba(34, 211, 238, 0.36)", "glowLight": "rgba(8, 145, 178, 0.22)", "bgDark": 331802, "bgLight": 15531775, "flowLabel": "4D Breathing", "parts": [{"name": "Sternum & Rib Cage", "color": 3718648, "def": "Manubrium, body, xiphoid & 12 pairs of ribs protecting heart and lungs.", "viva": "Sternal angle (Louis) at T4\u2013T5 marks 2nd costal cartilage & tracheal bifurcation.", "subparts": [{"title": "Manubriosternal Joint", "detail": "Angle of Louis landmark."}, {"title": "Costal Groove", "detail": "Houses VAN (Vein, Artery, Nerve) inferiorly."}]}, {"name": "Trachea & Bronchi", "color": 16020150, "def": "16\u201320 C-shaped hyaline cartilage rings bifurcating at Carina.", "viva": "Right main bronchus is wider, shorter, more vertical \u2192 aspirated foreign bodies lodge here.", "subparts": [{"title": "Carina", "detail": "Keel-shaped ridge sensitive to cough reflex."}, {"title": "10 Bronchopulmonary Segments", "detail": "Surgically resectable lung units."}]}]}, {"id": "liver_gi", "year": "1st Year", "subject": "Anatomy", "shape": "liver", "title": "Liver, Biliary Tree & Portal Vein 4D", "shortDesc": "8 Couinaud segments, gallbladder, CBD & live 4D portal venous blood flow.", "glowDark": "rgba(249, 115, 22, 0.36)", "glowLight": "rgba(234, 88, 12, 0.22)", "bgDark": 1313285, "bgLight": 16775149, "flowLabel": "4D Portal Flow", "parts": [{"name": "Hepatic Lobes & Segments", "color": 16347926, "def": "Largest visceral gland; divided functionally into 8 Couinaud segments.", "viva": "Cantlie\u2019s line (gallbladder fossa to IVC) divides true right & left lobes.", "subparts": [{"title": "Caudate Lobe (Seg I)", "detail": "Drains directly into IVC; spared in Budd-Chiari."}, {"title": "Porta Hepatis", "detail": "Transmits Portal Vein, Hepatic Artery, Bile Duct."}]}, {"name": "Gallbladder & Biliary Tract", "color": 1096065, "def": "Stores and concentrates bile (30\u201350 mL); empties via cystic duct into CBD.", "viva": "Spiral valve of Heister keeps cystic duct patent.", "subparts": [{"title": "Hartmann\u2019s Pouch", "detail": "Common site for gallstone impaction."}, {"title": "Ampulla of Vater", "detail": "Guarded by Sphincter of Oddi in 2nd part of duodenum."}]}]}, {"id": "nephron", "year": "1st Year", "subject": "Physiology", "shape": "nephron", "title": "4D Renal Nephron & Ultrafiltration", "shortDesc": "Glomerulus, Bowman\u2019s capsule, Loop of Henle & live filtrate flow.", "glowDark": "rgba(16, 185, 129, 0.38)", "glowLight": "rgba(5, 150, 105, 0.24)", "bgDark": 332560, "bgLight": 15531509, "flowLabel": "4D GFR Flow", "parts": [{"name": "Glomerulus & Bowman\u2019s Capsule", "color": 16007006, "def": "Filters ~180 L/day plasma across 3-layer glomerular filtration barrier.", "viva": "Normal GFR = 125 mL/min; efferent arteriole constriction raises GFR.", "subparts": [{"title": "Podocytes & Pedicels", "detail": "Form filtration slits with nephrin."}, {"title": "JGA Apparatus", "detail": "Macula densa + JG cells secrete Renin."}]}, {"name": "PCT & Loop of Henle", "color": 16498468, "def": "Reabsorbs 65% Na\u207a/H\u2082O (PCT) and builds medullary hyperosmolarity.", "viva": "Thick ascending limb has NKCC2 cotransporter (Furosemide target).", "subparts": [{"title": "Brush Border", "detail": "SGLT2 reabsorbs 90% filtered glucose."}, {"title": "Countercurrent Multiplier", "detail": "Creates 1200 mOsm/L gradient."}]}, {"name": "DCT & Collecting Duct", "color": 3462041, "def": "Hormonal fine-tuning via Aldosterone and ADH.", "viva": "ADH inserts Aquaporin-2 channels on apical membrane.", "subparts": [{"title": "Principal Cells", "detail": "Na\u207a reabsorption & K\u207a secretion."}, {"title": "Intercalated Cells", "detail": "H\u207a secretion for acid-base balance."}]}]}, {"id": "alveolus", "year": "1st Year", "subject": "Physiology", "shape": "alveolus", "title": "4D Alveolus & Gas Diffusion", "shortDesc": "Breathing alveolar sac with O\u2082/CO\u2082 exchange across capillary bed.", "glowDark": "rgba(56, 189, 248, 0.36)", "glowLight": "rgba(14, 165, 233, 0.22)", "bgDark": 397340, "bgLight": 15792639, "flowLabel": "4D Gas Exchange", "parts": [{"name": "Alveolar Wall & Pneumocytes", "color": 3718648, "def": "0.5 \u00b5m respiratory membrane for rapid Fick\u2019s law diffusion.", "viva": "Type II pneumocytes secrete DPPC surfactant starting ~24\u201328 weeks.", "subparts": [{"title": "Type I Pneumocytes", "detail": "95% surface area for gas exchange."}, {"title": "Type II Pneumocytes", "detail": "Secrete surfactant lowering surface tension."}]}, {"name": "Pulmonary Capillary Bed", "color": 16007006, "def": "Venous blood (PO\u2082 40) equilibrates to arterial (PO\u2082 100 mmHg).", "viva": "CO\u2082 diffuses 20\u00d7 faster than O\u2082.", "subparts": [{"title": "Hemoglobin O\u2082 Binding", "detail": "4 O\u2082 per Hb; Bohr effect shifts curve right."}]}]}, {"id": "neuromuscular", "year": "1st Year", "subject": "Physiology", "shape": "synapse", "title": "4D Neuromuscular Junction & Sarcomere", "shortDesc": "ACh release, motor end-plate depolarization & actin-myosin cross-bridge.", "glowDark": "rgba(251, 191, 36, 0.38)", "glowLight": "rgba(217, 119, 6, 0.22)", "bgDark": 1248517, "bgLight": 16776171, "flowLabel": "4D Contraction", "parts": [{"name": "Motor End Plate (NMJ)", "color": 16498468, "def": "Presynaptic ACh binds nicotinic Nm receptors causing EPP.", "viva": "Myasthenia Gravis has autoantibodies against Nm receptors.", "subparts": [{"title": "Acetylcholinesterase", "detail": "Hydrolyzes ACh in synaptic cleft."}]}, {"name": "Sarcomere (Actin & Myosin)", "color": 16007006, "def": "Ca\u00b2\u207a binds Troponin C, exposing myosin-binding sites on actin.", "viva": "I-band & H-zone shorten during contraction; A-band stays constant.", "subparts": [{"title": "Z-Discs & Titin", "detail": "Define sarcomere boundaries."}]}]}, {"id": "action_potential", "year": "1st Year", "subject": "Physiology", "shape": "axon", "title": "4D Myelinated Axon & Saltatory Conduction", "shortDesc": "Schwann myelin sheaths, Nodes of Ranvier & jumping Na\u207a action potential.", "glowDark": "rgba(56, 189, 248, 0.40)", "glowLight": "rgba(2, 132, 199, 0.22)", "bgDark": 330778, "bgLight": 15792639, "flowLabel": "4D Saltatory Wave", "parts": [{"name": "Myelin Sheath", "color": 3718648, "def": "Lipid insulator increasing membrane resistance and conduction velocity.", "viva": "Schwann cells in PNS; Oligodendrocytes in CNS.", "subparts": [{"title": "Internode Segment", "detail": "Prevents current leakage."}]}, {"name": "Nodes of Ranvier", "color": 16498468, "def": "Unmyelinated gaps packed with voltage-gated Na\u207a channels.", "viva": "Saltatory conduction jumps node-to-node up to 120 m/s.", "subparts": [{"title": "Nav1.6 Channels", "detail": "Initiate rapid depolarization (+35 mV)."}]}]}, {"id": "dna", "year": "1st Year", "subject": "Biochemistry", "shape": "dna", "title": "4D DNA Double Helix & Replication", "shortDesc": "Antiparallel B-DNA 3.4 nm pitch, A=T/G\u2261C base pairs & helicase.", "glowDark": "rgba(168, 85, 247, 0.40)", "glowLight": "rgba(147, 51, 234, 0.22)", "bgDark": 787992, "bgLight": 16446975, "flowLabel": "4D Helix Motion", "parts": [{"name": "Sugar-Phosphate Backbone", "color": 3718648, "def": "Antiparallel 5\u2032\u21923\u2032 and 3\u2032\u21925\u2032 strands linked by phosphodiester bonds.", "viva": "Negatively charged; stabilized by histones & Mg\u00b2\u207a.", "subparts": [{"title": "3\u2032,5\u2032-Phosphodiester Bond", "detail": "Cleaved by restriction endonucleases."}]}, {"name": "Nitrogenous Base Pairs", "color": 16020150, "def": "Purines (A, G) pair with Pyrimidines (T, C) via H-bonds.", "viva": "G\u2261C (3 H-bonds) gives higher melting temperature Tm than A=T (2 H-bonds).", "subparts": [{"title": "Major & Minor Grooves", "detail": "Transcription factor binding sites."}]}]}, {"id": "krebs", "year": "1st Year", "subject": "Biochemistry", "shape": "ring", "title": "4D Krebs Cycle & ETC ATP Synthase", "shortDesc": "Mitochondrial TCA cycle intermediates, NADH/FADH\u2082 & Complex V proton turbine.", "glowDark": "rgba(16, 185, 129, 0.38)", "glowLight": "rgba(5, 150, 105, 0.22)", "bgDark": 266764, "bgLight": 15531509, "flowLabel": "4D ATP Turbine", "parts": [{"name": "TCA Cycle Enzymes", "color": 1096065, "def": "Oxidizes Acetyl-CoA to 2 CO\u2082, generating 3 NADH, 1 FADH\u2082, 1 GTP.", "viva": "Isocitrate dehydrogenase is the key rate-limiting enzyme.", "subparts": [{"title": "Citrate Synthase", "detail": "Condenses OAA + Acetyl-CoA."}]}, {"name": "ETC Complexes I\u2013V", "color": 16498468, "def": "Proton gradient drives F\u2080F\u2081 ATP Synthase rotary catalysis.", "viva": "Cyanide & CO inhibit Complex IV (Cytochrome c oxidase).", "subparts": [{"title": "F\u2080F\u2081 ATP Synthase", "detail": "Synthesizes ~10 ATP per Acetyl-CoA."}]}]}, {"id": "enzyme", "year": "1st Year", "subject": "Biochemistry", "shape": "lockkey", "title": "4D Enzyme Kinetics & Inhibition", "shortDesc": "Active site, induced-fit substrate docking & competitive vs non-competitive block.", "glowDark": "rgba(244, 114, 182, 0.36)", "glowLight": "rgba(219, 39, 119, 0.22)", "bgDark": 1246740, "bgLight": 16642808, "flowLabel": "4D Catalysis", "parts": [{"name": "Catalytic Active Site", "color": 16020150, "def": "3D cleft lowering activation energy (\u0394G\u2021) of transition state.", "viva": "Competitive inhibitor increases Km, Vmax unchanged; Non-competitive lowers Vmax.", "subparts": [{"title": "Allosteric Site", "detail": "Binds feedback effectors."}]}]}, {"id": "cell_patho", "year": "2nd Year", "subject": "Pathology", "shape": "cell", "title": "Cell Injury & Histopathology Lab", "shortDesc": "3D Eukaryotic organelles, mitochondrial swelling & vesicle transport.", "glowDark": "rgba(236, 72, 153, 0.38)", "glowLight": "rgba(219, 39, 119, 0.22)", "bgDark": 1246740, "bgLight": 16642808, "flowLabel": "4D Organelles", "parts": [{"name": "Nucleus & Nucleolus", "color": 11032055, "def": "Shows pyknosis, karyorrhexis, karyolysis in irreversible necrosis.", "viva": "Nuclear pleomorphism & hyperchromasia mark malignancy.", "subparts": [{"title": "Nuclear Pore Complex", "detail": "Regulates RNA/protein transport."}]}, {"name": "Mitochondria", "color": 1096065, "def": "ATP powerhouse; cytochrome c release triggers intrinsic apoptosis.", "viva": "MPTP opening marks point of no return.", "subparts": [{"title": "Cristae", "detail": "Inner folds housing ETC."}]}, {"name": "Rough ER & Golgi", "color": 16020150, "def": "Protein folding and secretory vesicle sorting.", "viva": "ER stress triggers Unfolded Protein Response.", "subparts": [{"title": "Lysosomes", "detail": "Autophagy & hydrolytic digestion."}]}]}, {"id": "inflammation", "year": "2nd Year", "subject": "Pathology", "shape": "vessel", "title": "4D Acute Inflammation & Diapedesis", "shortDesc": "Neutrophil margination, selectin rolling, integrin adhesion & transmigration.", "glowDark": "rgba(244, 63, 94, 0.38)", "glowLight": "rgba(225, 29, 72, 0.22)", "bgDark": 1312010, "bgLight": 16773618, "flowLabel": "4D Diapedesis", "parts": [{"name": "Endothelial Selectins & ICAM-1", "color": 16007006, "def": "P/E-selectins mediate rolling; ICAM-1/VCAM-1 mediate firm adhesion.", "viva": "LAD-1 deficiency lacks CD18 \u03b22-integrin \u2192 delayed umbilical cord separation.", "subparts": [{"title": "PECAM-1 (CD31)", "detail": "Guides leukocyte diapedesis between endothelial junctions."}]}]}, {"id": "atherosclerosis", "year": "2nd Year", "subject": "Pathology", "shape": "vessel", "title": "4D Atherosclerosis & Plaque Rupture", "shortDesc": "Foam cells, lipid core, fibrous cap & acute coronary thrombus cascade.", "glowDark": "rgba(251, 191, 36, 0.38)", "glowLight": "rgba(217, 119, 6, 0.22)", "bgDark": 1314053, "bgLight": 16776171, "flowLabel": "4D Plaque Flow", "parts": [{"name": "Lipid Core & Foam Cells", "color": 16498468, "def": "Macrophages engulf oxidized LDL forming subintimal fatty streaks.", "viva": "Thin fibrous cap + large lipid core = vulnerable plaque.", "subparts": [{"title": "Fibrous Cap", "detail": "Smooth muscle cells & collagen."}]}]}, {"id": "neoplasia", "year": "2nd Year", "subject": "Pathology", "shape": "cell", "title": "Tumor Angiogenesis & Metastasis", "shortDesc": "Basement membrane invasion, VEGF neovascularization & hematogenous spread.", "glowDark": "rgba(168, 85, 247, 0.38)", "glowLight": "rgba(147, 51, 234, 0.22)", "bgDark": 1049878, "bgLight": 16446975, "flowLabel": "4D Invasion", "parts": [{"name": "Metastatic Tumor Cluster", "color": 11032055, "def": "Loss of E-cadherin enables EMT, collagenase IV basement membrane degradation.", "viva": "Metastasis is the single most reliable sign of malignancy.", "subparts": [{"title": "VEGF Neo-vessels", "detail": "Leaky tumor capillaries targeted by Bevacizumab."}]}]}, {"id": "synapse", "year": "2nd Year", "subject": "Pharmacology", "shape": "synapse", "title": "4D ANS Synapse & Receptor Docking", "shortDesc": "Live vesicle exocytosis, cleft diffusion & \u03b1/\u03b2/Muscarinic GPCR binding.", "glowDark": "rgba(245, 158, 11, 0.38)", "glowLight": "rgba(217, 119, 6, 0.22)", "bgDark": 1248517, "bgLight": 16776171, "flowLabel": "4D Neurotransmission", "parts": [{"name": "Presynaptic Terminal & Vesicles", "color": 16498468, "def": "Ca\u00b2\u207a influx triggers SNARE exocytosis of ACh or NE.", "viva": "Botulinum cleaves SNARE; Reserpine blocks VMAT.", "subparts": [{"title": "NET Reuptake Pump", "detail": "Blocked by Cocaine & TCAs."}]}, {"name": "Postsynaptic GPCR Receptors", "color": 3718648, "def": "Coupled to Gs (\u03b21/\u03b22), Gi (\u03b12/M2), or Gq (\u03b11/M1/M3).", "viva": "Atropine blocks M1\u2013M5; Prazosin blocks \u03b11.", "subparts": [{"title": "Second Messengers", "detail": "cAMP (Gs/Gi) and IP3/DAG (Gq)."}]}]}, {"id": "pk_adme", "year": "2nd Year", "subject": "Pharmacology", "shape": "liver", "title": "4D Pharmacokinetics (ADME & CYP450)", "shortDesc": "GI absorption, hepatic first-pass metabolism, plasma binding & renal clearance.", "glowDark": "rgba(56, 189, 248, 0.36)", "glowLight": "rgba(14, 165, 233, 0.22)", "bgDark": 331290, "bgLight": 15792639, "flowLabel": "4D Drug ADME", "parts": [{"name": "Hepatic First-Pass & CYP450", "color": 16347926, "def": "Phase I (Oxidation/Reduction) & Phase II (Glucuronidation) biotransformation.", "viva": "CYP3A4 metabolizes ~50% of clinical drugs.", "subparts": [{"title": "Bioavailability (F)", "detail": "100% for IV; reduced orally by first-pass effect."}]}]}, {"id": "ion_channel", "year": "2nd Year", "subject": "Pharmacology", "shape": "axon", "title": "4D Voltage-Gated Channels & Antiarrhythmics", "shortDesc": "Class I Na\u207a, Class III K\u207a & Class IV Ca\u00b2\u207a channel blockade in myocardium.", "glowDark": "rgba(16, 185, 129, 0.36)", "glowLight": "rgba(5, 150, 105, 0.22)", "bgDark": 266765, "bgLight": 15531509, "flowLabel": "4D Ion Flux", "parts": [{"name": "Transmembrane Ion Pore", "color": 1096065, "def": "Controls Phase 0 (Na\u207a), Phase 2 (Ca\u00b2\u207a), and Phase 3 (K\u207a) cardiac action potential.", "viva": "Amiodarone (Class III) prolongs QT without Torsades risk.", "subparts": [{"title": "hERG K\u207a Channel", "detail": "Target of Class III antiarrhythmics."}]}]}, {"id": "bacteria", "year": "2nd Year", "subject": "Microbiology", "shape": "bacteria", "title": "4D Bacteria Morphology & Gram Stain Lab", "shortDesc": "Peptidoglycan layers, R-plasmids, 70S ribosomes & rotating flagella.", "glowDark": "rgba(16, 185, 129, 0.40)", "glowLight": "rgba(5, 150, 105, 0.24)", "bgDark": 266764, "bgLight": 15531509, "flowLabel": "4D Flagellar Motility", "parts": [{"name": "Peptidoglycan Cell Wall", "color": 1096065, "def": "Thick in Gram+ (purple); thin + outer LPS in Gram\u2212 (pink).", "viva": "Penicillin inhibits PBP transpeptidase cross-linking.", "subparts": [{"title": "Teichoic Acid (Gram+)", "detail": "Induces TNF-\u03b1."}, {"title": "LPS Endotoxin (Gram\u2212)", "detail": "Lipid A triggers septic shock."}]}, {"name": "Nucleoid, Plasmids & Flagella", "color": 3718648, "def": "Circular dsDNA, conjugative R-plasmids, and H-antigen flagella.", "viva": "70S ribosomes (50S+30S) targeted by macrolides & aminoglycosides.", "subparts": [{"title": "R-Plasmid", "detail": "Transfers AMR genes."}]}]}, {"id": "virus_hiv", "year": "2nd Year", "subject": "Microbiology", "shape": "virus", "title": "4D Retrovirus (HIV) Structure & Cycle", "shortDesc": "gp120/gp41 envelope spikes, p24 capsid, ssRNA & Reverse Transcriptase.", "glowDark": "rgba(244, 63, 94, 0.40)", "glowLight": "rgba(225, 29, 72, 0.22)", "bgDark": 1312012, "bgLight": 16773618, "flowLabel": "4D Viral Budding", "parts": [{"name": "gp120 / gp41 Envelope Spikes", "color": 16007006, "def": "gp120 binds CD4 & CCR5/CXCR4; gp41 mediates membrane fusion.", "viva": "Maraviroc blocks CCR5; Enfuvirtide blocks gp41.", "subparts": [{"title": "p24 Conical Capsid", "detail": "Early antigen marker for HIV diagnosis."}]}, {"name": "ssRNA & Reverse Transcriptase", "color": 16498468, "def": "2 identical +ssRNA copies transcribed to dsDNA by RT.", "viva": "Integrase (Dolutegravir) inserts proviral DNA into host genome.", "subparts": [{"title": "HIV Protease", "detail": "Cleaves Gag-Pol polyprotein."}]}]}, {"id": "malaria", "year": "2nd Year", "subject": "Microbiology", "shape": "cell", "title": "4D Plasmodium Falciparum & RBC Schizont", "shortDesc": "Ring-form trophozoite, Maurer\u2019s clefts & infected erythrocyte rosetting.", "glowDark": "rgba(245, 158, 11, 0.36)", "glowLight": "rgba(217, 119, 6, 0.22)", "bgDark": 1182468, "bgLight": 16776171, "flowLabel": "4D RBC Cycle", "parts": [{"name": "Accol\u00e9 Ring & Banana Gametocyte", "color": 16498468, "def": "Multiple ring forms per RBC; crescentic gametocytes diagnostic of P. falciparum.", "viva": "PfEMP1 mediates cerebral malaria sequestration.", "subparts": [{"title": "Hemozoin Pigment", "detail": "Malarial pigment from hemoglobin digestion."}]}]}, {"id": "culture_lab", "year": "2nd Year", "subject": "Microbiology", "shape": "petri", "title": "Culture Media & Kirby-Bauer AST Lab", "shortDesc": "Blood agar hemolysis zones (\u03b1/\u03b2/\u03b3) & antibiotic disc inhibition halos.", "glowDark": "rgba(16, 185, 129, 0.36)", "glowLight": "rgba(5, 150, 105, 0.22)", "bgDark": 332559, "bgLight": 15531509, "flowLabel": "3D Lab Practical", "parts": [{"name": "Mueller-Hinton Agar & Discs", "color": 1096065, "def": "Standardized 0.5 McFarland lawn measuring zone of inhibition diameter.", "viva": "Beta-hemolysis (clear zone) seen in Strep. pyogenes & Staph. aureus.", "subparts": [{"title": "Zone of Inhibition", "detail": "Compared against CLSI breakpoints (S/I/R)."}]}]}, {"id": "forensic_skull", "year": "2nd Year", "subject": "Forensic Medicine", "shape": "skull", "title": "Forensic Osteology \u2014 Sex & Age", "shortDesc": "Craniometric sex landmarks & ectocranial/endocranial suture closure.", "glowDark": "rgba(249, 115, 22, 0.36)", "glowLight": "rgba(234, 88, 12, 0.22)", "bgDark": 1313285, "bgLight": 16775149, "flowLabel": "3D Forensic Landmarks", "parts": [{"name": "Male vs Female Skull Landmarks", "color": 16347926, "def": "Males have prominent glabella, larger mastoid, square chin, everted gonial angle.", "viva": "Pelvis is 95% accurate for sexing; Skull alone ~90%.", "subparts": [{"title": "Supraorbital Ridge", "detail": "Rounded in males, sharp in females."}, {"title": "Sagittal Suture", "detail": "Closes endocranially ~25 yrs."}]}]}, {"id": "forensic_ballistics", "year": "2nd Year", "subject": "Forensic Medicine", "shape": "axon", "title": "Wound Ballistics & Entry/Exit Beveling", "shortDesc": "Abrasion collar, soot tattooing, internal beveling & cavitation wave.", "glowDark": "rgba(244, 63, 94, 0.36)", "glowLight": "rgba(225, 29, 72, 0.22)", "bgDark": 1312267, "bgLight": 16773618, "flowLabel": "4D Cavitation", "parts": [{"name": "Entry vs Exit Wound", "color": 16007006, "def": "Entry has inverted edges + abrasion collar; Exit has everted edges & no collar.", "viva": "Puppe\u2019s rule determines sequence of intersecting skull fractures.", "subparts": [{"title": "Stellate Tear", "detail": "Seen in contact firearm wounds over bone."}]}]}, {"id": "eye", "year": "3rd Year", "subject": "Ophthalmology", "shape": "eye", "title": "4D Human Eye & Aqueous Humor Flow", "shortDesc": "Cornea, iris, lens, retina, optic disc & live aqueous humor circulation.", "glowDark": "rgba(56, 189, 248, 0.40)", "glowLight": "rgba(2, 132, 199, 0.24)", "bgDark": 331290, "bgLight": 15792639, "flowLabel": "4D Aqueous Flow", "parts": [{"name": "Cornea & Anterior Chamber", "color": 3718648, "def": "Avascular +43 D refractive surface; normal IOP = 10\u201321 mmHg.", "viva": "Trabecular meshwork blockage causes Primary Open-Angle Glaucoma.", "subparts": [{"title": "Canal of Schlemm", "detail": "Drains aqueous into episcleral veins."}]}, {"name": "Iris, Lens & Retina", "color": 16498468, "def": "Lens (+15\u201318 D) accommodates; Fovea centralis gives 6/6 visual acuity.", "viva": "Cup-to-disc ratio >0.6 indicates glaucomatous optic neuropathy.", "subparts": [{"title": "Zonules of Zinn", "detail": "Suspend lens from ciliary body."}, {"title": "Fovea Centralis", "detail": "Cone-only avascular pit."}]}]}, {"id": "retina", "year": "3rd Year", "subject": "Ophthalmology", "shape": "eye", "title": "Fundus & 10 Retinal Layers", "shortDesc": "Optic disc, macula, central retinal vessels & diabetic/hypertensive changes.", "glowDark": "rgba(244, 63, 94, 0.36)", "glowLight": "rgba(225, 29, 72, 0.22)", "bgDark": 1312264, "bgLight": 16773618, "flowLabel": "3D Fundoscopy", "parts": [{"name": "Macula Lutea & Optic Disc", "color": 16007006, "def": "Cherry-red spot seen in CRAO; flame hemorrhages in CRVO.", "viva": "Microaneurysms are earliest sign of Non-Proliferative Diabetic Retinopathy.", "subparts": [{"title": "RPE Layer", "detail": "Outer blood-retinal barrier."}]}]}, {"id": "cataract_lens", "year": "3rd Year", "subject": "Ophthalmology", "shape": "eye", "title": "Crystalline Lens & Cataract Surgery", "shortDesc": "Lens capsule, cortex, nucleus & phacoemulsification IOL placement.", "glowDark": "rgba(251, 191, 36, 0.36)", "glowLight": "rgba(217, 119, 6, 0.22)", "bgDark": 1182724, "bgLight": 16776171, "flowLabel": "3D Lens Anatomy", "parts": [{"name": "Lens Nucleus & Capsule", "color": 16498468, "def": "Biconvex transparent structure; Posterior Subcapsular Cataract causes glare.", "viva": "IOL is implanted inside the capsular bag after CCC.", "subparts": [{"title": "Posterior Capsule", "detail": "Site of PCO (after-cataract) treated by Nd:YAG laser."}]}]}, {"id": "ear", "year": "3rd Year", "subject": "ENT", "shape": "ear", "title": "4D Ear Ossicles & Cochlea", "shortDesc": "Tympanic membrane, Malleus-Incus-Stapes lever & spiral cochlea vibration.", "glowDark": "rgba(244, 114, 182, 0.38)", "glowLight": "rgba(219, 39, 119, 0.22)", "bgDark": 1181460, "bgLight": 16642808, "flowLabel": "4D Sound Vibration", "parts": [{"name": "Tympanic Membrane & Ossicles", "color": 16498468, "def": "Amplifies sound pressure ~22\u00d7 onto oval window.", "viva": "Cone of light is anteroinferior; Stapes fixed in Otosclerosis (Carhart\u2019s notch 2000 Hz).", "subparts": [{"title": "Malleus & Incus", "detail": "Incudostapedial joint."}, {"title": "Stapes", "detail": "Smallest bone in human body."}]}, {"name": "Cochlea & Semicircular Canals", "color": 3718648, "def": "2.5-turn Organ of Corti for hearing + 3 canals for angular acceleration.", "viva": "Basal turn = high frequency; Apex = low frequency.", "subparts": [{"title": "Organ of Corti", "detail": "Inner & outer hair cells."}]}]}, {"id": "larynx", "year": "3rd Year", "subject": "ENT", "shape": "thorax", "title": "4D Larynx & Vocal Cord Mechanics", "shortDesc": "Thyroid/cricoid/arytenoid cartilages & PCA abduction during inspiration.", "glowDark": "rgba(56, 189, 248, 0.36)", "glowLight": "rgba(14, 165, 233, 0.22)", "bgDark": 397082, "bgLight": 15792639, "flowLabel": "4D Phonation", "parts": [{"name": "True Vocal Folds & Arytenoids", "color": 3718648, "def": "Posterior Cricoarytenoid (PCA) is the ONLY abductor of vocal cords.", "viva": "All intrinsic laryngeal muscles supplied by RLN except Cricothyroid (External SLN).", "subparts": [{"title": "Reinke\u2019s Space", "detail": "Subepithelial layer vibrating during phonation."}]}]}, {"id": "sinuses", "year": "3rd Year", "subject": "ENT", "shape": "skull", "title": "Paranasal Sinuses & Ostiomeatal Complex", "shortDesc": "Frontal, ethmoid, sphenoid, maxillary sinuses & mucociliary drainage.", "glowDark": "rgba(45, 212, 191, 0.36)", "glowLight": "rgba(13, 148, 136, 0.22)", "bgDark": 332562, "bgLight": 15793658, "flowLabel": "4D Mucus Drainage", "parts": [{"name": "Ostiomeatal Complex (OMC)", "color": 3003583, "def": "Drains frontal, maxillary, and anterior ethmoid sinuses into middle meatus.", "viva": "FESS targets OMC to restore physiological mucociliary clearance.", "subparts": [{"title": "Nasolacrimal Duct", "detail": "Drains into inferior nasal meatus."}]}]}, {"id": "psm", "year": "3rd Year", "subject": "Community Medicine", "shape": "petri", "title": "Cold Chain ILR & VVM Lab", "shortDesc": "Ice-Lined Refrigerator zones (+2\u00b0C to +8\u00b0C) & Vaccine Vial Monitor stages.", "glowDark": "rgba(34, 211, 238, 0.36)", "glowLight": "rgba(8, 145, 178, 0.22)", "bgDark": 332311, "bgLight": 15531775, "flowLabel": "3D Cold Chain", "parts": [{"name": "ILR Cabinet (+2\u00b0C to +8\u00b0C)", "color": 3718648, "def": "Heat-sensitive (OPV, Measles) at bottom; Freeze-sensitive (DPT, Hep B) in upper basket.", "viva": "Discard vial if VVM reaches Stage 3 or 4; Shake test detects freeze damage.", "subparts": [{"title": "VVM Heat Marker", "detail": "Inner square darkens with cumulative heat."}]}]}, {"id": "water_purification", "year": "3rd Year", "subject": "Community Medicine", "shape": "nephron", "title": "Rapid Sand Filter & Chlorination", "shortDesc": "Coagulation, flocculation, sand bed filtration & breakpoint chlorination.", "glowDark": "rgba(56, 189, 248, 0.36)", "glowLight": "rgba(14, 165, 233, 0.22)", "bgDark": 331288, "bgLight": 15792639, "flowLabel": "4D Water Flow", "parts": [{"name": "Sand Bed & Alum Flocculation", "color": 3718648, "def": "Removes 98\u201399% bacteria; free residual chlorine \u22650.5 mg/L for 1 hr.", "viva": "Orthotolidine-Arsenite (OTA) test measures free vs combined chlorine.", "subparts": [{"title": "Schmutzdecke Layer", "detail": "Vital biological layer in slow sand filters."}]}]}, {"id": "ecg", "year": "4th Year", "subject": "General Medicine", "shape": "heart", "title": "4D Cardiac Conduction & ECG", "shortDesc": "SA Node \u2192 AV Node \u2192 His-Purkinje depolarization wave in real-time 4D.", "glowDark": "rgba(16, 185, 129, 0.40)", "glowLight": "rgba(5, 150, 105, 0.24)", "bgDark": 266766, "bgLight": 15531509, "flowLabel": "4D Electrical Wave", "parts": [{"name": "SA & AV Nodes", "color": 16498468, "def": "SA node initiates P-wave; AV node delays 0.1 s for ventricular filling.", "viva": "Normal PR = 0.12\u20130.20 s; >0.20 s = 1st-degree AV block.", "subparts": [{"title": "Bachmann\u2019s Bundle", "detail": "Conducts impulse to Left Atrium."}]}, {"name": "Bundle of His & Purkinje Fibers", "color": 1096065, "def": "Rapid ventricular depolarization producing QRS (<0.12 s).", "viva": "ST elevation >1 mm in contiguous leads = acute STEMI.", "subparts": [{"title": "Purkinje Network", "detail": "Fastest conduction velocity (4 m/s)."}]}]}, {"id": "cirrhosis", "year": "4th Year", "subject": "General Medicine", "shape": "liver", "title": "Portal Hypertension & Varices 4D", "shortDesc": "Nodular liver fibrosis, portosystemic collaterals & esophageal varices.", "glowDark": "rgba(249, 115, 22, 0.36)", "glowLight": "rgba(234, 88, 12, 0.22)", "bgDark": 1313028, "bgLight": 16775149, "flowLabel": "4D Portal Shunt", "parts": [{"name": "Portosystemic Collaterals", "color": 16347926, "def": "HVPG >10 mmHg causes esophageal varices, caput medusae, and ascites.", "viva": "SAAG \u22651.1 g/dL confirms portal hypertension ascites.", "subparts": [{"title": "TIPS Stent", "detail": "Connects portal vein branch to hepatic vein."}]}]}, {"id": "stroke_willis", "year": "4th Year", "subject": "General Medicine", "shape": "brain", "title": "4D Circle of Willis & Stroke Territories", "shortDesc": "ACA, MCA, PCA anastomotic ring & ischemic penumbra perfusion.", "glowDark": "rgba(139, 92, 246, 0.38)", "glowLight": "rgba(124, 58, 237, 0.22)", "bgDark": 591383, "bgLight": 15591934, "flowLabel": "4D Cerebral Perfusion", "parts": [{"name": "MCA & Anterior Communicating Artery", "color": 11032055, "def": "MCA occlusion causes contralateral face/arm weakness + aphasia (dominant).", "viva": "Berry aneurysms most common at AComA junction.", "subparts": [{"title": "Lenticulostriate Arteries", "detail": "Charcot\u2019s artery of cerebral hemorrhage."}]}]}, {"id": "hernia", "year": "4th Year", "subject": "General Surgery", "shape": "vessel", "title": "4D Inguinal Canal & Hernia Repair", "shortDesc": "Deep & superficial rings, inferior epigastric vessels & mesh repair.", "glowDark": "rgba(244, 63, 94, 0.36)", "glowLight": "rgba(225, 29, 72, 0.22)", "bgDark": 1312268, "bgLight": 16773618, "flowLabel": "4D Hernia Mechanics", "parts": [{"name": "Deep & Superficial Rings", "color": 3718648, "def": "Indirect hernia enters Deep Ring lateral to Inferior Epigastric Artery.", "viva": "Direct hernia bulges through Hesselbach\u2019s triangle medial to IEA.", "subparts": [{"title": "Lichtenstein Mesh", "detail": "Tension-free polypropylene mesh repair."}]}]}, {"id": "laparoscopy", "year": "4th Year", "subject": "General Surgery", "shape": "liver", "title": "Calot\u2019s Triangle & Lap Cholecystectomy", "shortDesc": "Cystic duct, common hepatic duct, cystic artery & Critical View of Safety.", "glowDark": "rgba(16, 185, 129, 0.36)", "glowLight": "rgba(5, 150, 105, 0.22)", "bgDark": 266764, "bgLight": 15531509, "flowLabel": "3D Surgical Anatomy", "parts": [{"name": "Hepatocystic (Calot\u2019s) Triangle", "color": 1096065, "def": "Contains Cystic Artery and Lund\u2019s lymph node.", "viva": "Strasberg\u2019s Critical View of Safety prevents bile duct injury.", "subparts": [{"title": "Moynihan\u2019s Hump", "detail": "Tortuous right hepatic artery variation."}]}]}, {"id": "appendicitis", "year": "4th Year", "subject": "General Surgery", "shape": "nephron", "title": "McBurney\u2019s Point & Appendix Positions", "shortDesc": "Retrocecal, pelvic, pre-ileal appendix positions & mesoappendix artery.", "glowDark": "rgba(244, 63, 94, 0.36)", "glowLight": "rgba(225, 29, 72, 0.22)", "bgDark": 1312010, "bgLight": 16773618, "flowLabel": "3D Surgical Landmarks", "parts": [{"name": "Vermiform Appendix", "color": 16007006, "def": "Retrocecal (65%) is most common; Pelvic (30%) irritates bladder/rectum.", "viva": "McBurney\u2019s point lies at junction of lateral 1/3 and medial 2/3 of spinoumbilical line.", "subparts": [{"title": "Appendicular Artery", "detail": "End artery from ileocolic artery."}]}]}, {"id": "fetal", "year": "4th Year", "subject": "OBGYN & Pediatrics", "shape": "heart", "title": "4D Fetal Circulation & Shunts", "shortDesc": "Placenta, Ductus Venosus, Foramen Ovale & Ductus Arteriosus live shunting.", "glowDark": "rgba(168, 85, 247, 0.40)", "glowLight": "rgba(147, 51, 234, 0.24)", "bgDark": 1050138, "bgLight": 16446975, "flowLabel": "4D Fetal Shunts", "parts": [{"name": "Ductus Venosus & Foramen Ovale", "color": 16007006, "def": "Umbilical vein (80% O\u2082) bypasses liver & shunts RA\u2192LA.", "viva": "Foramen ovale closes at birth \u2192 Fossa ovalis.", "subparts": [{"title": "Ligamentum Venosum", "detail": "Postnatal remnant."}]}, {"name": "Ductus Arteriosus", "color": 8490232, "def": "Shunts PA blood into descending aorta bypassing fetal lungs.", "viva": "Indomethacin closes PDA; PGE1 keeps PDA open.", "subparts": [{"title": "Ligamentum Arteriosum", "detail": "Related to left RLN."}]}]}, {"id": "pelvis_labor", "year": "4th Year", "subject": "OBGYN & Pediatrics", "shape": "spine", "title": "Female Pelvis & Mechanism of Labor", "shortDesc": "Gynecoid pelvic inlet/outlet, ischial spines (Station 0) & fetal rotation.", "glowDark": "rgba(244, 114, 182, 0.36)", "glowLight": "rgba(219, 39, 119, 0.22)", "bgDark": 1181202, "bgLight": 16642808, "flowLabel": "4D Cardinal Descent", "parts": [{"name": "Pelvic Inlet & Ischial Spines", "color": 16020150, "def": "Diagonal conjugate (12.5 cm) minus 1.5\u20132 cm = True/Obstetric conjugate.", "viva": "Ischial spines mark Station 0 and pudendal nerve block landmark.", "subparts": [{"title": "Subpubic Angle", "detail": ">85\u00b0 in gynecoid pelvis."}]}]}, {"id": "tof_chd", "year": "4th Year", "subject": "OBGYN & Pediatrics", "shape": "heart", "title": "4D Tetralogy of Fallot (TOF) Shunt", "shortDesc": "VSD, overriding aorta, RVOT pulmonary stenosis & RV hypertrophy.", "glowDark": "rgba(56, 189, 248, 0.38)", "glowLight": "rgba(14, 165, 233, 0.22)", "bgDark": 396314, "bgLight": 15792639, "flowLabel": "4D R\u2192L Shunt", "parts": [{"name": "TOF 4 Anatomical Defects", "color": 3718648, "def": "Anterior-superior deviation of infundibular septum causes all 4 defects.", "viva": "Boot-shaped heart (Coeur en sabot) on CXR; squatting relieves Tet spells.", "subparts": [{"title": "Overriding Aorta", "detail": "Straddles large malalignment VSD."}]}]}, {"id": "nrp_airway", "year": "4th Year", "subject": "OBGYN & Pediatrics", "shape": "alveolus", "title": "Neonatal Resuscitation (NRP) Airway", "shortDesc": "Golden Minute, sniffing position, PPV 40\u201360/min & chest compressions.", "glowDark": "rgba(16, 185, 129, 0.36)", "glowLight": "rgba(5, 150, 105, 0.22)", "bgDark": 266764, "bgLight": 15531509, "flowLabel": "4D PPV Ventilation", "parts": [{"name": "Neonatal Airway & PPV", "color": 1096065, "def": "Initiate PPV if HR <100 bpm or apneic/gasping at 30 seconds.", "viva": "3:1 compression-to-ventilation ratio if HR <60 bpm despite effective PPV.", "subparts": [{"title": "Preductal SpO\u2082 Probe", "detail": "Placed on right hand/wrist."}]}]}];
+
+    const state = {
+      year: 'All Years',
+      subject: 'All Subjects',
+      search: '',
+      activeId: 'skull',
+      selectedPartIdx: 0,
+      is4DPlaying: true,
+      isXRay: false,
+      isExploded: false,
+      autoRotate: true,
+      panMode: false,
+      outlineStrength: 0.80,
+      opacity: 0.85,
+      speed: 1.0
+    };
+
+    const YEARS = ['All Years', '1st Year', '2nd Year', '3rd Year', '4th Year'];
+
+    const canvas = document.getElementById('three-canvas');
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 3));
+
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(42, 16 / 9, 0.1, 100);
+    camera.position.set(0, 0.4, 6.2);
+
+    const ambientLight = new THREE.AmbientLight(0xffffff, 0.8);
+    scene.add(ambientLight);
+    const keyLight = new THREE.DirectionalLight(0xffffff, 1.35);
+    keyLight.position.set(5, 7, 6);
+    scene.add(keyLight);
+    const rimLight = new THREE.DirectionalLight(0x38bdf8, 1.15);
+    rimLight.position.set(-5, -3, -5);
+    scene.add(rimLight);
+    const fillLight = new THREE.PointLight(0x818cf8, 1.0, 25);
+    fillLight.position.set(0, 4, 4);
+    scene.add(fillLight);
+
+    const rootGroup = new THREE.Group();
+    scene.add(rootGroup);
+
+    let interactiveMeshes = [];
+    let outlineLines = [];
+    let flowParticles = [];
+    let animatedParts = [];
+    const raycaster = new THREE.Raycaster();
+    const pointer = new THREE.Vector2();
+
+    function resizeRenderer() {
+      const parent = canvas.parentElement;
+      if (!parent) return;
+      const w = parent.clientWidth;
+      const h = parent.clientHeight;
+      renderer.setSize(w, h, false);
+      camera.aspect = w / Math.max(h, 1);
+      camera.updateProjectionMatrix();
+    }
+    window.addEventListener('resize', resizeRenderer);
+
+    function createPartMesh(geometry, colorHex, partIdx, pos = [0,0,0], rot = [0,0,0], scale = [1,1,1]) {
+      const mat = new THREE.MeshPhysicalMaterial({
+        color: colorHex,
+        emissive: colorHex,
+        emissiveIntensity: 0.18,
+        roughness: 0.16,
+        metalness: 0.15,
+        transparent: true,
+        opacity: state.opacity,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.12
+      });
+      const mesh = new THREE.Mesh(geometry, mat);
+      mesh.position.set(...pos);
+      mesh.rotation.set(...rot);
+      mesh.scale.set(...scale);
+      mesh.userData = { partIdx, basePos: new THREE.Vector3(...pos), baseColor: colorHex };
+
+      const edges = new THREE.EdgesGeometry(geometry, 24);
+      const lineMat = new THREE.LineBasicMaterial({
+        color: 0xe0f2fe,
+        transparent: true,
+        opacity: state.outlineStrength * 0.72
+      });
+      const line = new THREE.LineSegments(edges, lineMat);
+      mesh.add(line);
+      outlineLines.push(lineMat);
+
+      rootGroup.add(mesh);
+      interactiveMeshes.push(mesh);
+      return mesh;
+    }
+
+    function addFlowCurve(points, colorHex, count = 18) {
+      const curve = new THREE.CatmullRomCurve3(points.map(p => new THREE.Vector3(...p)));
+      const tubeGeo = new THREE.TubeGeometry(curve, 48, 0.055, 10, false);
+      const tubeMat = new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 0.35 });
+      rootGroup.add(new THREE.Mesh(tubeGeo, tubeMat));
+
+      const pGeo = new THREE.SphereGeometry(0.075, 12, 12);
+      const pMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+      const glowMat = new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 0.65 });
+      for (let i = 0; i < count; i++) {
+        const dot = new THREE.Mesh(pGeo, i % 2 === 0 ? pMat : glowMat);
+        rootGroup.add(dot);
+        flowParticles.push({ mesh: dot, curve, offset: i / count, speed: 0.30 });
+      }
+    }
+
+    function build3DModel(diagram) {
+      while (rootGroup.children.length > 0) rootGroup.remove(rootGroup.children[0]);
+      interactiveMeshes = [];
+      outlineLines = [];
+      flowParticles = [];
+      animatedParts = [];
+      rootGroup.rotation.set(0, 0, 0);
+      rootGroup.position.set(0, 0, 0);
+
+      const s = diagram.shape;
+      const p = diagram.parts;
+      const c = (idx) => p[idx % p.length].color;
+
+      if (s === 'skull') {
+        createPartMesh(new THREE.SphereGeometry(0.95, 28, 24), c(0), 0, [0, 0.55, 0.55], [0,0,0], [0.95, 0.8, 0.65]);
+        createPartMesh(new THREE.SphereGeometry(0.92, 24, 20), c(1), 1 % p.length, [-0.42, 0.72, -0.25], [0,0,0], [0.75, 0.85, 0.95]);
+        createPartMesh(new THREE.SphereGeometry(0.92, 24, 20), c(1), 1 % p.length, [0.42, 0.72, -0.25], [0,0,0], [0.75, 0.85, 0.95]);
+        createPartMesh(new THREE.CylinderGeometry(0.35, 0.42, 0.65, 18), c(2), 2 % p.length, [-0.85, 0.1, -0.15], [0,0,Math.PI/2]);
+        createPartMesh(new THREE.CylinderGeometry(0.35, 0.42, 0.65, 18), c(2), 2 % p.length, [0.85, 0.1, -0.15], [0,0,Math.PI/2]);
+        createPartMesh(new THREE.SphereGeometry(0.85, 24, 20), c(3), 3 % p.length, [0, 0.35, -0.78], [0,0,0], [0.9, 0.8, 0.65]);
+        createPartMesh(new THREE.BoxGeometry(1.4, 0.32, 0.45), c(4), 4 % p.length, [0, 0.1, 0.15]);
+        createPartMesh(new THREE.BoxGeometry(0.95, 0.55, 0.6), c(5), 5 % p.length, [0, -0.15, 0.78]);
+        createPartMesh(new THREE.TorusGeometry(0.22, 0.055, 12, 24), c(5), 5 % p.length, [-0.36, 0.18, 0.98]);
+        createPartMesh(new THREE.TorusGeometry(0.22, 0.055, 12, 24), c(5), 5 % p.length, [0.36, 0.18, 0.98]);
+        createPartMesh(new THREE.TorusGeometry(0.55, 0.16, 14, 24, Math.PI), c(6), 6 % p.length, [0, -0.75, 0.65], [Math.PI * 0.85, 0, 0]);
+      } else if (s === 'heart') {
+        const ra = createPartMesh(new THREE.SphereGeometry(0.62, 24, 20), c(0), 0, [-0.65, 0.55, 0.1]);
+        const rv = createPartMesh(new THREE.ConeGeometry(0.68, 1.35, 24), c(1), 1 % p.length, [-0.45, -0.45, 0.15], [0, 0, Math.PI - 0.2]);
+        const la = createPartMesh(new THREE.SphereGeometry(0.58, 24, 20), c(2), 2 % p.length, [0.65, 0.55, -0.1]);
+        const lv = createPartMesh(new THREE.ConeGeometry(0.74, 1.55, 24), c(3), 3 % p.length, [0.45, -0.48, 0.1], [0, 0, Math.PI + 0.18]);
+        createPartMesh(new THREE.TorusGeometry(0.55, 0.18, 14, 28, Math.PI), 0xf43f5e, 3 % p.length, [0.1, 1.1, 0]);
+        animatedParts.push(ra, rv, la, lv);
+        addFlowCurve([[-1.1, 1.6, 0], [-0.7, 0.6, 0.2], [-0.4, -0.5, 0.2], [-0.2, 1.3, -0.2]], 0x3b82f6, 20);
+        addFlowCurve([[1.2, 0.7, -0.3], [0.6, 0.5, 0.1], [0.45, -0.55, 0.2], [0.1, 1.5, 0.2]], 0xf43f5e, 22);
+      } else if (s === 'brain') {
+        createPartMesh(new THREE.SphereGeometry(0.85, 24, 20), c(0), 0, [0, 0.35, 0.65], [0,0,0], [1.05, 0.85, 0.8]);
+        createPartMesh(new THREE.SphereGeometry(0.88, 24, 20), c(1), 1 % p.length, [0, 0.45, -0.45], [0,0,0], [1.1, 0.85, 0.9]);
+        createPartMesh(new THREE.SphereGeometry(0.55, 20, 16), c(2), 2 % p.length, [-0.82, -0.1, 0.1], [0,0,0], [0.6, 0.6, 1.3]);
+        createPartMesh(new THREE.SphereGeometry(0.55, 20, 16), c(2), 2 % p.length, [0.82, -0.1, 0.1], [0,0,0], [0.6, 0.6, 1.3]);
+        createPartMesh(new THREE.SphereGeometry(0.52, 20, 16), c(3), 3 % p.length, [0, -0.65, -0.65], [0,0,0], [1.25, 0.7, 0.7]);
+        createPartMesh(new THREE.CylinderGeometry(0.22, 0.16, 1.0, 16), c(3), 3 % p.length, [0, -1.0, -0.15]);
+        addFlowCurve([[0, -1.3, -0.15], [0, 0.1, 0], [-0.5, 0.5, 0.4], [0.4, 0.6, -0.4]], 0x38bdf8, 22);
+      } else if (s === 'spine') {
+        for (let i = -3; i <= 3; i++) {
+          const m = createPartMesh(new THREE.CylinderGeometry(0.45, 0.48, 0.28, 16), c(i % 2 === 0 ? 0 : 1), (i % 2 === 0 ? 0 : 1) % p.length, [0, i * 0.42, Math.sin(i * 0.4) * 0.18]);
+          if (i % 2 === 0) animatedParts.push(m);
+        }
+        createPartMesh(new THREE.CylinderGeometry(0.12, 0.08, 3.1, 14), c(1), 1 % p.length, [0, 0, -0.35]);
+        addFlowCurve([[0, 1.5, -0.35], [0, 0, -0.35], [0, -1.5, -0.35]], 0xfbbf24, 18);
+      } else if (s === 'thorax') {
+        createPartMesh(new THREE.BoxGeometry(0.26, 2.0, 0.18), c(0), 0, [0, 0.1, 0.8]);
+        for (let i = -2; i <= 2; i++) {
+          createPartMesh(new THREE.TorusGeometry(0.95 - Math.abs(i)*0.08, 0.06, 10, 24), c(0), 0, [0, i * 0.42, 0], [Math.PI/2, 0, 0]);
+        }
+        const l1 = createPartMesh(new THREE.SphereGeometry(0.62, 22, 18), c(1), 1 % p.length, [-0.55, 0.1, 0], [0,0,0], [0.85, 1.35, 0.85]);
+        const l2 = createPartMesh(new THREE.SphereGeometry(0.62, 22, 18), c(1), 1 % p.length, [0.55, 0.1, 0], [0,0,0], [0.85, 1.35, 0.85]);
+        animatedParts.push(l1, l2);
+        addFlowCurve([[0, 1.5, 0], [0, 0.6, 0], [-0.55, 0, 0]], 0x38bdf8, 14);
+        addFlowCurve([[0, 1.5, 0], [0, 0.6, 0], [0.55, 0, 0]], 0x38bdf8, 14);
+      } else if (s === 'liver') {
+        createPartMesh(new THREE.ConeGeometry(1.15, 1.9, 24), c(0), 0, [-0.15, 0.25, 0], [0, 0, -Math.PI/2]);
+        const gb = createPartMesh(new THREE.SphereGeometry(0.32, 18, 16), c(1), 1 % p.length, [0.35, -0.45, 0.45], [0,0,0], [0.8, 1.25, 0.8]);
+        animatedParts.push(gb);
+        addFlowCurve([[-1.5, -0.8, 0.2], [-0.3, -0.1, 0.2], [0.6, 0.4, 0]], c(0), 18);
+      } else if (s === 'nephron') {
+        createPartMesh(new THREE.SphereGeometry(0.65, 24, 20), c(0), 0, [-1.2, 0.6, 0]);
+        createPartMesh(new THREE.TorusGeometry(0.75, 0.18, 12, 24, Math.PI * 1.4), c(0), 0, [-1.2, 0.6, 0], [0, 0.4, 0]);
+        createPartMesh(new THREE.CylinderGeometry(0.14, 0.14, 2.2, 16), c(1), 1 % p.length, [0, -0.5, 0]);
+        createPartMesh(new THREE.TorusGeometry(0.45, 0.14, 12, 20, Math.PI), c(1), 1 % p.length, [0.45, -1.6, 0], [Math.PI, 0, 0]);
+        createPartMesh(new THREE.CylinderGeometry(0.18, 0.22, 2.6, 16), c(2), 2 % p.length, [1.25, -0.2, 0]);
+        addFlowCurve([[-1.2, 0.6, 0.2], [-0.3, 0.5, 0.2], [0, -1.5, 0.2], [0.9, -1.5, 0.2], [1.25, 0.8, 0.2], [1.25, -1.5, 0.2]], 0x34d399, 24);
+      } else if (s === 'alveolus') {
+        for (let i = 0; i < 6; i++) {
+          const a = (i / 6) * Math.PI * 2;
+          const alv = createPartMesh(new THREE.SphereGeometry(0.55, 20, 18), c(0), 0, [Math.cos(a)*0.65, Math.sin(a)*0.65, (i%2)*0.3]);
+          animatedParts.push(alv);
+        }
+        createPartMesh(new THREE.TorusGeometry(1.15, 0.11, 12, 32), c(1), 1 % p.length, [0, 0, 0]);
+        addFlowCurve([[-1.15, 0, 0], [0, 1.15, 0], [1.15, 0, 0], [0, -1.15, 0], [-1.15, 0, 0]], 0xf43f5e, 20);
+      } else if (s === 'synapse') {
+        const pre = createPartMesh(new THREE.SphereGeometry(0.85, 24, 20), c(0), 0, [0, 1.0, 0], [0,0,0], [1.1, 0.8, 0.9]);
+        const post = createPartMesh(new THREE.BoxGeometry(2.2, 0.45, 1.4), c(1), 1 % p.length, [0, -1.0, 0]);
+        animatedParts.push(pre, post);
+        addFlowCurve([[0, 0.8, 0], [-0.4, 0, 0.2], [0.3, -0.7, -0.1]], 0xfbbf24, 18);
+      } else if (s === 'axon') {
+        for (let i = -2; i <= 2; i++) {
+          createPartMesh(new THREE.CylinderGeometry(0.36, 0.36, 0.58, 18), c(0), 0, [i * 0.85, 0, 0], [0, 0, Math.PI/2]);
+        }
+        createPartMesh(new THREE.CylinderGeometry(0.14, 0.14, 4.4, 16), c(1), 1 % p.length, [0, 0, 0], [0, 0, Math.PI/2]);
+        addFlowCurve([[-2.1, 0.35, 0], [-1.25, 0.45, 0], [-0.4, 0.35, 0], [0.45, 0.45, 0], [1.3, 0.35, 0], [2.1, 0.45, 0]], 0xfbbf24, 20);
+      } else if (s === 'dna') {
+        for (let i = -5; i <= 5; i++) {
+          const a = i * 0.55;
+          const b1 = createPartMesh(new THREE.SphereGeometry(0.16, 12, 12), c(0), 0, [Math.cos(a)*0.75, i*0.28, Math.sin(a)*0.75]);
+          const b2 = createPartMesh(new THREE.SphereGeometry(0.16, 12, 12), c(0), 0, [-Math.cos(a)*0.75, i*0.28, -Math.sin(a)*0.75]);
+          const rung = createPartMesh(new THREE.CylinderGeometry(0.06, 0.06, 1.45, 8), c(1), 1 % p.length, [0, i*0.28, 0], [0, -a, Math.PI/2]);
+          animatedParts.push(b1, b2, rung);
+        }
+      } else if (s === 'ring') {
+        const t = createPartMesh(new THREE.TorusGeometry(1.15, 0.22, 16, 40), c(0), 0);
+        const core = createPartMesh(new THREE.OctahedronGeometry(0.6, 1), c(1), 1 % p.length, [0, 0, 0]);
+        animatedParts.push(t, core);
+        addFlowCurve([[1.15, 0, 0], [0, 1.15, 0], [-1.15, 0, 0], [0, -1.15, 0], [1.15, 0, 0]], 0xfbbf24, 22);
+      } else if (s === 'lockkey') {
+        const enz = createPartMesh(new THREE.TorusGeometry(0.95, 0.38, 18, 32, Math.PI * 1.55), c(0), 0, [0, 0, 0], [0, 0, 0.4]);
+        const sub = createPartMesh(new THREE.DodecahedronGeometry(0.45, 0), c(0), 0, [0.7, 0.1, 0]);
+        animatedParts.push(enz, sub);
+        addFlowCurve([[1.6, 0.6, 0], [0.7, 0.1, 0], [0, 0, 0]], 0xf472b6, 14);
+      } else if (s === 'cell') {
+        createPartMesh(new THREE.SphereGeometry(1.4, 28, 24), c(0), 0, [0,0,0], [0,0,0], [1,1,1]);
+        const nuc = createPartMesh(new THREE.SphereGeometry(0.55, 22, 18), c(0), 0, [0, 0.1, 0]);
+        const mito = createPartMesh(new THREE.CylinderGeometry(0.22, 0.22, 0.65, 16), c(1), 1 % p.length, [0.75, -0.4, 0.3], [0, 0, 0.7]);
+        const er = createPartMesh(new THREE.TorusGeometry(0.75, 0.12, 12, 24, Math.PI), c(2), 2 % p.length, [-0.2, -0.35, 0.3]);
+        animatedParts.push(nuc, mito, er);
+        addFlowCurve([[0, 0, 0], [0.7, -0.3, 0.3], [0.9, 0.6, -0.2]], 0x38bdf8, 16);
+      } else if (s === 'vessel') {
+        createPartMesh(new THREE.CylinderGeometry(0.85, 0.85, 3.2, 24, 1, true), c(0), 0, [0, 0, 0], [0, 0, Math.PI/2]);
+        const plaque = createPartMesh(new THREE.SphereGeometry(0.48, 18, 16), c(0), 0, [0, -0.45, 0.1], [0,0,0], [1.4, 0.6, 0.8]);
+        animatedParts.push(plaque);
+        addFlowCurve([[-1.7, 0.15, 0], [-0.5, 0.25, 0.1], [0.5, 0.1, -0.1], [1.7, 0.15, 0]], 0xf43f5e, 24);
+      } else if (s === 'bacteria') {
+        createPartMesh(new THREE.CylinderGeometry(0.65, 0.65, 2.1, 24), c(0), 0, [0, 0, 0], [0, 0, Math.PI/2]);
+        createPartMesh(new THREE.SphereGeometry(0.65, 24, 16), c(0), 0, [-1.05, 0, 0]);
+        createPartMesh(new THREE.SphereGeometry(0.65, 24, 16), c(0), 0, [1.05, 0, 0]);
+        const dna = createPartMesh(new THREE.TorusKnotGeometry(0.35, 0.08, 48, 8), c(1), 1 % p.length, [0, 0, 0]);
+        animatedParts.push(dna);
+        addFlowCurve([[1.6, 0, 0], [2.2, 0.35, 0.2], [2.8, -0.35, -0.2], [3.4, 0.25, 0.2]], 0x38bdf8, 16);
+      } else if (s === 'virus') {
+        const cap = createPartMesh(new THREE.IcosahedronGeometry(0.95, 1), c(1), 1 % p.length, [0, 0, 0]);
+        animatedParts.push(cap);
+        for (let i = 0; i < 12; i++) {
+          const phi = Math.acos(1 - 2*(i+0.5)/12);
+          const theta = Math.PI * (1 + Math.sqrt(5)) * i;
+          const x = Math.sin(phi)*Math.cos(theta)*1.15;
+          const y = Math.sin(phi)*Math.sin(theta)*1.15;
+          const z = Math.cos(phi)*1.15;
+          createPartMesh(new THREE.ConeGeometry(0.14, 0.38, 10), c(0), 0, [x, y, z]);
+        }
+        addFlowCurve([[0, 0, 0], [1.4, 0.7, 0.4], [2.1, -0.5, -0.3]], 0xf43f5e, 16);
+      } else if (s === 'petri') {
+        createPartMesh(new THREE.CylinderGeometry(1.45, 1.45, 0.25, 32), c(0), 0, [0, -0.2, 0], [0.5, 0, 0]);
+        for (let i = -1; i <= 1; i++) {
+          const disc = createPartMesh(new THREE.CylinderGeometry(0.22, 0.22, 0.08, 16), 0xffffff, 0, [i*0.65, 0.02 + i*0.15, 0.2], [0.5, 0, 0]);
+          animatedParts.push(disc);
+        }
+      } else if (s === 'eye') {
+        createPartMesh(new THREE.SphereGeometry(1.15, 28, 24), c(1), 1 % p.length, [0, 0, 0]);
+        createPartMesh(new THREE.SphereGeometry(0.62, 24, 20), c(0), 0, [0, 0, 0.95], [0,0,0], [1, 1, 0.65]);
+        createPartMesh(new THREE.TorusGeometry(0.35, 0.1, 14, 24), c(1), 1 % p.length, [0, 0, 1.05]);
+        createPartMesh(new THREE.CylinderGeometry(0.22, 0.28, 1.1, 16), c(1), 1 % p.length, [0, 0, -1.4], [Math.PI/2, 0, 0]);
+        addFlowCurve([[0, 0.2, 2.2], [0, 0.1, 1.1], [0, 0, -0.8]], 0x38bdf8, 14);
+      } else if (s === 'ear') {
+        const tm = createPartMesh(new THREE.CylinderGeometry(0.65, 0.65, 0.08, 24), c(0), 0, [-1.2, 0, 0], [0, 0, Math.PI/2]);
+        const oss = createPartMesh(new THREE.BoxGeometry(0.85, 0.2, 0.2), c(0), 0, [-0.5, 0.1, 0]);
+        const coch = createPartMesh(new THREE.TorusKnotGeometry(0.65, 0.16, 64, 12, 2, 3), c(1), 1 % p.length, [0.9, -0.1, 0]);
+        animatedParts.push(tm, oss, coch);
+        addFlowCurve([[-2.2, 0, 0], [-1.2, 0, 0], [-0.4, 0.1, 0], [0.8, 0, 0]], 0xf472b6, 16);
+      }
+
+      updateDiagramThemeAndGlow(diagram);
+      selectPart(0);
+    }
+
+    function updateDiagramThemeAndGlow(diagram) {
+      const isDark = document.documentElement.classList.contains('dark');
+      document.documentElement.style.setProperty('--diagram-glow', isDark ? diagram.glowDark : diagram.glowLight);
+      scene.background = new THREE.Color(isDark ? diagram.bgDark : diagram.bgLight);
+    }
+
+    let isDragging = false;
+    let prevPos = { x: 0, y: 0 };
+    let dragDistance = 0;
+
+    canvas.addEventListener('pointerdown', (e) => {
+      isDragging = true;
+      dragDistance = 0;
+      prevPos = { x: e.clientX, y: e.clientY };
+    });
+
+    window.addEventListener('pointermove', (e) => {
+      const rect = canvas.getBoundingClientRect();
+      pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+
+      if (isDragging) {
+        const dx = e.clientX - prevPos.x;
+        const dy = e.clientY - prevPos.y;
+        dragDistance += Math.hypot(dx, dy);
+        if (state.panMode || e.shiftKey || e.buttons === 2) {
+          rootGroup.position.x += dx * 0.008;
+          rootGroup.position.y -= dy * 0.008;
+        } else {
+          rootGroup.rotation.y += dx * 0.009;
+          rootGroup.rotation.x += dy * 0.009;
+        }
+        prevPos = { x: e.clientX, y: e.clientY };
+      } else {
+        raycaster.setFromCamera(pointer, camera);
+        const hits = raycaster.intersectObjects(interactiveMeshes, false);
+        const tooltip = document.getElementById('hover-tooltip');
+        if (hits.length > 0) {
+          const idx = hits[0].object.userData.partIdx;
+          const diag = DIAGRAMS.find(d => d.id === state.activeId);
+          const part = diag.parts[idx];
+          if (part) {
+            document.getElementById('tooltip-name').textContent = part.name;
+            document.getElementById('tooltip-sub').textContent = 'Click to inspect & view sub-parts';
+            tooltip.classList.remove('hidden');
+          }
+        } else {
+          tooltip.classList.add('hidden');
+        }
+      }
+    });
+
+    window.addEventListener('pointerup', (e) => {
+      if (isDragging && dragDistance < 6) {
+        const rect = canvas.getBoundingClientRect();
+        if (e.clientX >= rect.left && e.clientX <= rect.right && e.clientY >= rect.top && e.clientY <= rect.bottom) {
+          pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+          pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+          raycaster.setFromCamera(pointer, camera);
+          const hits = raycaster.intersectObjects(interactiveMeshes, false);
+          if (hits.length > 0) selectPart(hits[0].object.userData.partIdx);
+        }
+      }
+      isDragging = false;
+    });
+
+    canvas.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      camera.position.z = Math.max(2.2, Math.min(11, camera.position.z + e.deltaY * 0.004));
+    }, { passive: false });
+
+    canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+
+    document.querySelectorAll('[data-cam]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const cmd = btn.getAttribute('data-cam');
+        if (cmd === 'rotLeft') state.panMode ? rootGroup.position.x -= 0.3 : rootGroup.rotation.y -= 0.35;
+        if (cmd === 'rotRight') state.panMode ? rootGroup.position.x += 0.3 : rootGroup.rotation.y += 0.35;
+        if (cmd === 'rotUp') state.panMode ? rootGroup.position.y += 0.3 : rootGroup.rotation.x -= 0.35;
+        if (cmd === 'rotDown') state.panMode ? rootGroup.position.y -= 0.3 : rootGroup.rotation.x += 0.35;
+        if (cmd === 'zoomIn') camera.position.z = Math.max(2.2, camera.position.z - 0.6);
+        if (cmd === 'zoomOut') camera.position.z = Math.min(11, camera.position.z + 0.6);
+        if (cmd === 'panToggle') {
+          state.panMode = !state.panMode;
+          btn.textContent = state.panMode ? 'PAN' : 'ROT';
+        }
+      });
+    });
+
+    function selectPart(partIdx) {
+      state.selectedPartIdx = partIdx;
+      const diag = DIAGRAMS.find(d => d.id === state.activeId);
+      const part = diag.parts[partIdx] || diag.parts[0];
+
+      interactiveMeshes.forEach(m => {
+        const isSel = m.userData.partIdx === partIdx;
+        m.material.emissiveIntensity = isSel ? 0.62 : 0.16;
+        m.material.opacity = state.isXRay ? (isSel ? 0.88 : 0.25) : state.opacity;
+      });
+
+      document.getElementById('insp-title').textContent = part.name;
+      document.getElementById('insp-tag').textContent = `${diag.subject} • ${diag.year}`;
+      document.getElementById('insp-def').textContent = part.def;
+      document.getElementById('insp-viva').textContent = part.viva;
+
+      const grid = document.getElementById('parts-grid');
+      grid.innerHTML = '';
+      document.getElementById('parts-count-label').textContent = `${diag.parts.length} main structures`;
+      diag.parts.forEach((p, idx) => {
+        const b = document.createElement('button');
+        const active = idx === partIdx;
+        b.className = `text-left px-3 py-2 rounded-xl border text-xs font-semibold transition ${
+          active
+            ? 'bg-sky-500/20 border-sky-400 text-sky-400 shadow-sm'
+            : 'bg-slate-50 dark:bg-slate-950/60 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:border-sky-400/50'
+        }`;
+        b.textContent = p.name;
+        b.addEventListener('click', () => selectPart(idx));
+        grid.appendChild(b);
+      });
+
+      document.getElementById('subparts-parent-name').textContent = part.name;
+      const subList = document.getElementById('subparts-list');
+      subList.innerHTML = '';
+      (part.subparts || []).forEach(sp => {
+        const card = document.createElement('div');
+        card.className = 'p-2.5 rounded-xl bg-white/80 dark:bg-slate-900/80 border border-indigo-500/20 hover:border-indigo-400 transition';
+        card.innerHTML = `<div class="text-xs font-bold text-indigo-400">${sp.title}</div><div class="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5 leading-relaxed">${sp.detail}</div>`;
+        subList.appendChild(card);
+      });
+    }
+
+    function renderFiltersAndCatalog() {
+      const yearTabs = document.getElementById('year-tabs');
+      yearTabs.innerHTML = '';
+      YEARS.forEach(y => {
+        const btn = document.createElement('button');
+        const active = state.year === y;
+        btn.className = `px-3.5 py-1.5 rounded-xl text-xs font-bold transition ${
+          active
+            ? 'bg-gradient-to-r from-sky-500 to-indigo-600 text-white shadow-md'
+            : 'bg-slate-100 dark:bg-slate-900 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-800 hover:border-sky-400/50'
+        }`;
+        btn.textContent = y;
+        btn.addEventListener('click', () => {
+          state.year = y;
+          state.subject = 'All Subjects';
+          renderFiltersAndCatalog();
+        });
+        yearTabs.appendChild(btn);
+      });
+
+      const yearFiltered = DIAGRAMS.filter(d => state.year === 'All Years' || d.year === state.year);
+      const subjects = ['All Subjects', ...new Set(yearFiltered.map(d => d.subject))];
+      const subjPills = document.getElementById('subject-pills');
+      subjPills.innerHTML = '';
+      subjects.forEach(s => {
+        const btn = document.createElement('button');
+        const active = state.subject === s;
+        btn.className = `px-2.5 py-1 rounded-lg text-[11px] font-semibold transition ${
+          active
+            ? 'bg-sky-500/20 text-sky-400 border border-sky-500/40'
+            : 'bg-slate-100 dark:bg-slate-900/70 text-slate-500 dark:text-slate-400 border border-slate-200 dark:border-slate-800 hover:text-sky-400'
+        }`;
+        btn.textContent = s;
+        btn.addEventListener('click', () => {
+          state.subject = s;
+          renderFiltersAndCatalog();
+        });
+        subjPills.appendChild(btn);
+      });
+
+      const q = state.search.trim().toLowerCase();
+      const filtered = yearFiltered.filter(d => {
+        if (state.subject !== 'All Subjects' && d.subject !== state.subject) return false;
+        if (!q) return true;
+        const hay = `${d.title} ${d.subject} ${d.year} ${d.shortDesc} ${d.parts.map(p => p.name + ' ' + p.def + ' ' + (p.subparts||[]).map(sp => sp.title).join(' ')).join(' ')}`.toLowerCase();
+        return hay.includes(q);
+      });
+
+      document.getElementById('diagram-count').textContent = filtered.length;
+      const list = document.getElementById('diagram-list');
+      list.innerHTML = '';
+      if (filtered.length === 0) {
+        list.innerHTML = `<div class="p-4 text-center text-xs text-slate-400">No diagrams match "${state.search}".</div>`;
+        return;
+      }
+
+      filtered.forEach(d => {
+        const isActive = d.id === state.activeId;
+        const card = document.createElement('button');
+        card.className = `w-full text-left p-3 rounded-xl border transition ${
+          isActive
+            ? 'bg-sky-500/15 border-sky-400 shadow-sm'
+            : 'bg-slate-50 dark:bg-slate-950/60 border-slate-200 dark:border-slate-800 hover:border-sky-400/50'
+        }`;
+        card.innerHTML = `
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-[10px] font-bold uppercase tracking-wider text-sky-400">${d.year} • ${d.subject}</span>
+            <span class="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400 font-semibold">${d.flowLabel}</span>
+          </div>
+          <div class="text-xs sm:text-sm font-bold text-slate-900 dark:text-white mt-1">${d.title}</div>
+          <div class="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 line-clamp-2">${d.shortDesc}</div>
+        `;
+        card.addEventListener('click', () => loadDiagram(d.id));
+        list.appendChild(card);
+      });
+    }
+
+    function loadDiagram(id) {
+      const diag = DIAGRAMS.find(d => d.id === id);
+      if (!diag) return;
+      state.activeId = id;
+      document.getElementById('active-badge').textContent = `${diag.year} • ${diag.subject}`;
+      document.getElementById('active-title').textContent = diag.title;
+      document.getElementById('live-4d-pill').innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping"></span> ${diag.flowLabel}`;
+      build3DModel(diag);
+      renderFiltersAndCatalog();
+    }
+
+    const searchInput = document.getElementById('search-input');
+    const clearSearchBtn = document.getElementById('clear-search-btn');
+    const topBar = document.getElementById('gemini-top-bar');
+    const searchRing = document.getElementById('search-ring');
+    let searchTimer = null;
+
+    searchInput.addEventListener('input', (e) => {
+      state.search = e.target.value;
+      clearSearchBtn.classList.toggle('hidden', !state.search);
+      topBar.classList.add('searching');
+      searchRing.classList.add('active-search');
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(() => {
+        topBar.classList.remove('searching');
+        searchRing.classList.remove('active-search');
+      }, 900);
+      renderFiltersAndCatalog();
+    });
+
+    clearSearchBtn.addEventListener('click', () => {
+      searchInput.value = '';
+      state.search = '';
+      clearSearchBtn.classList.add('hidden');
+      renderFiltersAndCatalog();
+    });
+
+    document.querySelectorAll('[data-launch]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        loadDiagram(btn.getAttribute('data-launch'));
+        document.getElementById('viewport-wrapper').scrollIntoView({ behavior: 'smooth', block: 'center' });
+      });
+    });
+
+    document.getElementById('toggle-4d-btn').addEventListener('click', (e) => {
+      state.is4DPlaying = !state.is4DPlaying;
+      e.target.textContent = state.is4DPlaying ? '⏸ Pause 4D' : '▶ Play 4D';
+    });
+
+    document.getElementById('toggle-xray-btn').addEventListener('click', (e) => {
+      state.isXRay = !state.isXRay;
+      e.target.classList.toggle('border-sky-400', state.isXRay);
+      selectPart(state.selectedPartIdx);
+    });
+
+    document.getElementById('toggle-explode-btn').addEventListener('click', (e) => {
+      state.isExploded = !state.isExploded;
+      e.target.classList.toggle('border-sky-400', state.isExploded);
+      interactiveMeshes.forEach(m => {
+        const mult = state.isExploded ? 1.55 : 1.0;
+        m.position.copy(m.userData.basePos).multiplyScalar(mult);
+      });
+    });
+
+    document.getElementById('toggle-autorotate-btn').addEventListener('click', (e) => {
+      state.autoRotate = !state.autoRotate;
+      e.target.classList.toggle('bg-sky-500/20', state.autoRotate);
+    });
+
+    document.getElementById('reset-cam-btn').addEventListener('click', () => {
+      camera.position.set(0, 0.4, 6.2);
+      rootGroup.rotation.set(0, 0, 0);
+      rootGroup.position.set(0, 0, 0);
+    });
+
+    document.getElementById('ctrl-outline').addEventListener('input', (e) => {
+      state.outlineStrength = e.target.value / 100;
+      document.getElementById('val-outline').textContent = `${e.target.value}%`;
+    });
+
+    document.getElementById('ctrl-bright').addEventListener('input', (e) => {
+      document.documentElement.style.setProperty('--stage-brightness', e.target.value / 100);
+      document.getElementById('val-bright').textContent = `${e.target.value}%`;
+    });
+
+    document.getElementById('ctrl-contrast').addEventListener('input', (e) => {
+      document.documentElement.style.setProperty('--stage-contrast', e.target.value / 100);
+      document.getElementById('val-contrast').textContent = `${e.target.value}%`;
+    });
+
+    document.getElementById('ctrl-opacity').addEventListener('input', (e) => {
+      state.opacity = e.target.value / 100;
+      document.getElementById('val-opacity').textContent = `${e.target.value}%`;
+      selectPart(state.selectedPartIdx);
+    });
+
+    document.getElementById('ctrl-speed').addEventListener('input', (e) => {
+      state.speed = e.target.value / 10;
+      document.getElementById('val-speed').textContent = `${state.speed.toFixed(1)}x`;
+    });
+
+    document.getElementById('theme-toggle-btn').addEventListener('click', () => {
+      const html = document.documentElement;
+      const nowDark = !html.classList.contains('dark');
+      html.classList.toggle('dark', nowDark);
+      document.body.className = nowDark
+        ? 'bg-slate-950 text-slate-100 min-h-screen flex flex-col'
+        : 'bg-slate-50 text-slate-900 min-h-screen flex flex-col';
+      document.getElementById('theme-icon').textContent = nowDark ? '🌙' : '☀️';
+      document.getElementById('theme-label').textContent = nowDark ? 'Dark Mode' : 'Light Mode';
+      const diag = DIAGRAMS.find(d => d.id === state.activeId);
+      if (diag) updateDiagramThemeAndGlow(diag);
+    });
+
+    document.getElementById('apk-info-btn').addEventListener('click', () => document.getElementById('apk-modal').classList.remove('hidden'));
+    document.getElementById('close-apk-modal').addEventListener('click', () => document.getElementById('apk-modal').classList.add('hidden'));
+    document.getElementById('close-apk-modal-2').addEventListener('click', () => document.getElementById('apk-modal').classList.add('hidden'));
+
+    let clock = new THREE.Clock();
+    function animate() {
+      requestAnimationFrame(animate);
+      const dt = clock.getDelta();
+      const elapsed = clock.elapsedTime;
+
+      if (state.autoRotate && !isDragging) {
+        rootGroup.rotation.y += 0.25 * dt * state.speed;
+      }
+
+      // Live Shimmering Shine on Outlines
+      const shine = 0.72 + Math.sin(elapsed * 3.0) * 0.24;
+      outlineLines.forEach(l => l.opacity = state.outlineStrength * shine);
+
+      if (state.is4DPlaying) {
+        flowParticles.forEach(fp => {
+          fp.offset = (fp.offset + dt * fp.speed * state.speed) % 1;
+          const pt = fp.curve.getPointAt(fp.offset);
+          fp.mesh.position.copy(pt);
+        });
+        const pulse = 1 + Math.sin(elapsed * 4.2 * state.speed) * 0.045;
+        animatedParts.forEach((m, i) => {
+          m.scale.setScalar(i % 2 === 0 ? pulse : 1 + Math.cos(elapsed * 4.2 * state.speed) * 0.035);
+        });
+      }
+
+      renderer.render(scene, camera);
+    }
+
+    function getTimeGreeting() {
+      const hr = new Date().getHours();
+      if (hr >= 5 && hr < 12) return { text: 'Good Morning', emoji: '🌅' };
+      if (hr >= 12 && hr < 17) return { text: 'Good Afternoon', emoji: '☀️' };
+      if (hr >= 17 && hr < 21) return { text: 'Good Evening', emoji: '🌆' };
+      return { text: 'Good Night', emoji: '🌙' };
+    }
+
+    function loadProfile() {
+      let prof = null;
+      try {
+        const raw = localStorage.getItem('beta_medical_profile');
+        if (raw) prof = JSON.parse(raw);
+      } catch (e) {}
+      return prof;
+    }
+
+    function applyProfileUI(prof) {
+      const g = getTimeGreeting();
+      const name = (prof && prof.name && prof.name.trim()) ? prof.name.trim() : '';
+      const course = (prof && prof.course) ? prof.course : 'MBBS';
+      const yr = (prof && prof.year) ? prof.year : '1st Year';
+
+      document.getElementById('greeting-emoji').textContent = g.emoji;
+      document.getElementById('greeting-text').textContent = name ? `${g.text}, ${name}!` : `${g.text}!`;
+      document.getElementById('greeting-sub').textContent = `Studying ${course} (${yr}) • Welcome to Beta Medical 4K 3D/4D Atlas`;
+      document.getElementById('header-profile-name').textContent = (prof && prof.name && prof.name.trim()) ? prof.name.trim() : 'Profile';
+
+      if (prof) {
+        document.getElementById('prof-name').value = prof.name || '';
+        document.getElementById('prof-course').value = course;
+        document.getElementById('prof-year').value = yr;
+      }
+    }
+
+    function openProfileModal() {
+      document.getElementById('profile-modal').classList.remove('hidden');
+    }
+    function closeProfileModal() {
+      document.getElementById('profile-modal').classList.add('hidden');
+    }
+
+    document.getElementById('profile-btn').addEventListener('click', openProfileModal);
+    document.getElementById('edit-profile-banner-btn').addEventListener('click', openProfileModal);
+    document.getElementById('close-profile-modal').addEventListener('click', closeProfileModal);
+    document.getElementById('cancel-profile-btn').addEventListener('click', closeProfileModal);
+    document.getElementById('save-profile-btn').addEventListener('click', () => {
+      const prof = {
+        name: document.getElementById('prof-name').value.trim(),
+        course: document.getElementById('prof-course').value,
+        year: document.getElementById('prof-year').value
+      };
+      try { localStorage.setItem('beta_medical_profile', JSON.stringify(prof)); } catch (e) {}
+      applyProfileUI(prof);
+      closeProfileModal();
+    });
+
+    window.addEventListener('load', () => {
+      const prof = loadProfile();
+      applyProfileUI(prof);
+      if (!prof || !prof.name) {
+        openProfileModal();
+      }
+      resizeRenderer();
+      loadDiagram('skull');
+      animate();
+    });
+  </script>
+</body>
+</html>
